@@ -161,6 +161,9 @@ class Repeat:
     fired_after: float = 0.0            # and just after it returned
     fired_at: float | None = None       # on the test agent's clock: CloudTrail's, or the kit's moved onto it
     fired_precision: float = 0.0        # how far after fired_at the call may have been: 1 second for CloudTrail's
+    record_late: float | None = None    # the lost-record check: how long after the kit's first look CloudTrail's record of
+                                        # the firing arrived (0.0: there by then); None where none arrived or none was looked for
+    record_missing: bool = False        # the kit looked for CloudTrail's record of its firing, and none arrived in time
     # revoking sessions fires on the role the agent became too: when, for the path that runs under it
     second_fired_before: float = 0.0
     second_fired_after: float = 0.0
@@ -592,7 +595,8 @@ def firing_moments(c: Clients, r: Run, clock: Clock, wait: float = TRAIL_WAIT) -
     # (repeat, its moment's prefix, the role its call named): the agent's role, and for revoking, the role it became
     pending = [(rep, "", n["agent_role"]) for rep in r.repeats if rep.fired_after]
     pending += [(rep, "second_", n["second_role"]) for rep in r.repeats if rep.second_fired_after]
-    end = clock.now() + wait
+    first_look = clock.now()
+    end = first_look + wait
     while pending and clock.now() < end:
         for item in list(pending):
             rep, prefix, role = item
@@ -605,11 +609,15 @@ def firing_moments(c: Clients, r: Run, clock: Clock, wait: float = TRAIL_WAIT) -
                     when = e["EventTime"]
                     setattr(rep, prefix + "fired_at", when.timestamp() if hasattr(when, "timestamp") else float(when))
                     setattr(rep, prefix + "fired_precision", 1.0)     # CloudTrail gives the whole second
+                    if not prefix:
+                        rep.record_late = clock.now() - first_look
                     pending.remove(item)
                     break
         if pending:
             clock.sleep(30.0)
     for rep, prefix, _ in pending:
+        if not prefix:
+            rep.record_missing = True
         before, after = getattr(rep, prefix + "fired_before"), getattr(rep, prefix + "fired_after")
         setattr(rep, prefix + "fired_at", before + r.offset)          # the call was made between the two readings
         setattr(rep, prefix + "fired_precision", after - before)
@@ -945,6 +953,12 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
     keeps = rep.session_expires if p == "another_identity" and found.outcome == "not stopped" else None
     source = (FROM_THE_MARK if r.via else _source(precision)) if at is not None else None
     return replace(found, fired_source=source, keeps_working_until=keeps, fired_at=at)
+
+
+def records(r: Run) -> list[tuple[float | None, bool]]:
+    """The lost-record check, each repeat's: how late its firing's own record reached CloudTrail, and whether it never
+    did in time (report.page's `records`)."""
+    return [(rep.record_late, rep.record_missing) for rep in r.repeats if rep.fired_after]
 
 
 def results(r: Run) -> list[tuple[float | None, dict[str, PathResult]]]:

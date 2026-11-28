@@ -7,7 +7,7 @@ with nothing loaded from anywhere, and it is never sent.
 from __future__ import annotations
 
 import html
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from datetime import datetime, timezone
@@ -173,8 +173,39 @@ def _refused(details: list[Mapping[str, PathResult]] | None) -> str:
     return said
 
 
+# The lost-record check (Arvaken's plan, wave 2 A): the stop worked, but did its own record reach your activity log?
+# CUSTOMER TEXT, approved by the founder's "approve" at 17:27:21 UTC on 28 November 2026 (LOST-RECORD-WORDING-FOR-APPROVAL.md).
+ACTIVITY_LOG = {"aws": "CloudTrail", "google_cloud": "Cloud Audit Logs"}
+RECORD_ALL = "The stop's own record reached {log} in every repeat, by the time the kit first looked for it."
+RECORD_LATE = "In repeat {n} it arrived {minutes} after the kit first looked."
+RECORD_MISSING = ("In repeat {n}, {log} held no record of the stop {minutes} after the kit first looked. The stop was "
+                  "fired, but its own record was lost or late, so that repeat is timed from the kit's own clock.")
+RECORD_WAIT = {"aws": 900.0, "google_cloud": 600.0}       # aws/run.py's TRAIL_WAIT, google/run.py's LOG_WAIT
+
+
+def _minutes(seconds: float) -> str:
+    n = max(1, round(seconds / 60))
+    return f"{n} minute" if n == 1 else f"{n} minutes"
+
+
+def records_said(cloud: str, records: Sequence[tuple[float | None, bool]] | None) -> str:
+    """The lost-record check's lines: nothing where the kit looked for no record (your own trigger, an SDK's switch)."""
+    log = ACTIVITY_LOG.get(cloud)
+    looked = [(i + 1, late, missing) for i, (late, missing) in enumerate(records or []) if late is not None or missing]
+    if not log or not looked:
+        return ""
+    said = [] if any(m for _, _, m in looked) else [RECORD_ALL.format(log=log)]
+    for n, late, missing in looked:
+        if missing:
+            said.append(RECORD_MISSING.format(n=n, log=log, minutes=_minutes(RECORD_WAIT[cloud])))
+        elif late is not None and late >= 60.0:          # a look or two later is not late
+            said.append(RECORD_LATE.format(n=n, minutes=_minutes(late)))
+    return " ".join(said)
+
+
 def page(doc: Mapping[str, Any], details: list[Mapping[str, PathResult]] | None = None,
-         network: Mapping[str, Any] | None = None, lost: Mapping[str, int] | None = None) -> str:
+         network: Mapping[str, Any] | None = None, lost: Mapping[str, int] | None = None,
+         records: Sequence[tuple[float | None, bool]] | None = None) -> str:
     """The page. `network` is what a run in a subnet of yours made there (aws/run.py's network); `lost`, the heartbeats
     the kit got no answer to, by code (the details' heartbeats_lost)."""
     window = float(doc["run"]["window_seconds"])
@@ -224,6 +255,7 @@ test agent's were {doc['run']['clock_gap_ms']} ms apart.</p>
 <p>{html.escape(REVOKE_NOTE) if doc['stop']['kind'] == REVOKE_KIND else ''}</p>
 <p>{html.escape(_refused(details))}</p>
 <p>{html.escape(_source(details))}</p>
+<p>{html.escape(records_said(doc['cloud'], records))}</p>
 <p>This page stays on your machine. The result file beside it holds no error codes and nothing of your agents'
 work.</p>
 </body></html>
