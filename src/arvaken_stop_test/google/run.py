@@ -103,6 +103,7 @@ class Run:
     product: dict | None = None
     witness: list[tuple[float, bool, str | None]] = field(default_factory=list)
     sdk_record: object = None
+    sdk_calls: object = None              # claimed versus landed: (the kind of entry, its count, calls that worked)
     model: str = ""
 
     @property

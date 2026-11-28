@@ -594,6 +594,12 @@ is done, the kit says so, and you can turn your switch off. Then the kit asks fo
 that records it acting, and for the time and name of the entry in it that records your stop. It keeps only the file's
 SHA-256 and that entry, never the file.
 
+If your SDK's record writes an entry for each call your agent makes, the kit then asks for that kind of entry's name.
+It counts the lines of the same file that hold that name and a UTC time from your mark to the window's end, and prints
+that count beside the number of your copy's calls that worked after your mark: whether they match, or how many calls
+got through that your SDK's own record doesn't show. It shows you only the count, keeps it in nothing it writes, and
+sends nothing. Press Enter to skip it.
+
 The kit's witness is a check, from the machine you run the kit on, that the run's bucket and Arvaken's test address kept
 answering through the window, so a failure on a path wasn't caused by either of them being down. A failure counts only
 if your SDK raised it in the call itself: a timeout or a lost connection, which a fault in your copy's own network would

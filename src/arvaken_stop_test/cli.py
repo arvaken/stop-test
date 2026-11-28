@@ -630,6 +630,8 @@ def _google_copy(args, p) -> int:
         for path, f in paths.items():
             print(f"- {f'repeat {i}, ' if len(found) > 1 else ''}{PATH_WORDS[path]}: {sdk.worded(f, path)}"
                   + (f" ({f.reason})" if f.reason else ""))
+    if getattr(r, "sdk_calls", None):
+        print(sdk.claimed_said(*r.sdk_calls))
     print("Nothing the kit made is left." if not r.left_behind else
           "Left for you to delete:\n" + "\n".join(r.left_behind))
     print(GOOGLE_COPY_WROTE.format(out=out, witness=COPY_WROTE_WITNESS if args.sdk else ""))
@@ -991,6 +993,8 @@ def _copy(args, p, agentcore: bool) -> int:
         for path, f in paths.items():
             print(f"- {f'repeat {i}, ' if len(found) > 1 else ''}{PATH_WORDS[path]}: {sdk.worded(f, path)}"
                   + (f" ({f.reason})" if f.reason else ""))
+    if getattr(r, "sdk_calls", None):
+        print(sdk.claimed_said(*r.sdk_calls))
     print("Nothing the kit made is left." if not r.left_behind else
           "Left for you to delete:\n" + "\n".join(r.left_behind))
     print(COPY_WROTE.format(out=out, witness=COPY_WROTE_WITNESS if args.sdk else ""))

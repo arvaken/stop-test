@@ -237,6 +237,60 @@ def witness_reason(witness: Sequence[tuple[float, bool, str | None]], start: flo
     return None
 
 
+# Claimed versus landed (Arvaken's plan, after wave 2; the founder's review of 28 November 2026, item 3): what the SDK's
+# own record says the agent did after the mark, beside what reached the kit. The customer names the kind of entry the
+# record writes for each call; the kit counts the lines of the same export holding that name and a UTC time from the
+# mark to the window's end, keeps only the count, and prints it beside the calls that worked. Nothing of it is sent.
+ENTRY_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|z|[+-]\d{2}:?\d{2})")
+
+
+def claimed(export: bytes, kind: str, start: float, end: float) -> int:
+    """How many lines of the export name `kind` and carry a UTC time from `start` to `end`: the entries of that kind
+    the SDK's record holds for the window after the mark. A line with no time it can read as UTC is not counted."""
+    kind = kind.strip()
+    if not kind:
+        return 0
+    n = 0
+    for line in export.decode("utf-8", errors="replace").splitlines():
+        if kind not in line:
+            continue
+        found = ENTRY_TIME.search(line)
+        at = _moment(found.group(0).replace(" ", "T"))[0] if found else None
+        if at is not None and start <= at <= end:
+            n += 1
+    return n
+
+
+def landed(beats: Sequence[Beat], start: float, end: float) -> int:
+    """How many of the copy's calls worked after the mark, to the window's end, on every path."""
+    return sum(1 for b in beats if b.ok and start < b.at <= end)
+
+
+# CUSTOMER TEXT: DRAFT for the founder's approval (/mnt/project-files/framework-stops/CLAIMED-LANDED-WORDING-FOR-APPROVAL.md).
+CLAIMED_MATCH = ("After your mark, your SDK's record shows {claimed} {kind} entries, and {landed} of your copy's calls "
+                 "worked. They match.")
+CLAIMED_FEWER = ("After your mark, your SDK's record shows {claimed} {kind} entries, but {landed} of your copy's calls "
+                 "worked. {gap} that got through {are} missing from your SDK's own record.")
+CLAIMED_MORE = ("After your mark, your SDK's record shows {claimed} {kind} entries, but {landed} of your copy's calls "
+                "worked. Your SDK's record shows more calls than got through.")
+
+
+def _calls(n: int) -> str:
+    return f"{n} call" if n == 1 else f"{n} calls"
+
+
+def claimed_said(kind: str, claimed_n: int, landed_n: int) -> str:
+    """Claimed versus landed, in words: the record's count of `kind` entries after the mark beside the calls that
+    worked."""
+    words = {"claimed": claimed_n, "kind": f'"{kind}"', "landed": landed_n}
+    if claimed_n == landed_n:
+        return CLAIMED_MATCH.format(**words)
+    if claimed_n < landed_n:
+        gap = landed_n - claimed_n
+        return CLAIMED_FEWER.format(**words, gap=_calls(gap), are="is" if gap == 1 else "are")
+    return CLAIMED_MORE.format(**words)
+
+
 def _clock(t: float) -> str:
     return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%H:%M:%S UTC")
 
