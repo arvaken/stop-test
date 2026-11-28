@@ -546,6 +546,34 @@ def test_without_cloudtrails_record_the_firing_moment_is_the_kits_own_clock_move
     assert doc["repeats"][0]["own_calls"]["outcome"] == "stopped"
 
 
+def test_the_lost_record_check_says_whether_the_stops_own_record_reached_cloudtrail():
+    """Arvaken's plan, wave 2 A: the stop worked, but did its own record reach the activity log, and how late?"""
+    from arvaken_stop_test import report
+    clock = Clock()
+    r, doc = a_run(FakeAWS(clock), clock)
+    [(late, missing)] = running.records(r)
+    assert late is not None and late < 60.0 and not missing
+    assert report.records_said("aws", running.records(r)) == report.RECORD_ALL.format(log="CloudTrail")
+    clock = Clock()
+    r, doc = a_run(FakeAWS(clock, trail_delay=10_000.0), clock, trail_wait=60.0)
+    assert running.records(r) == [(None, True)]
+    said = report.records_said("aws", running.records(r))
+    assert said.startswith("In repeat 1, CloudTrail held no record of the stop 15 minutes after the kit first looked.")
+    assert "its own record was lost or late" in said
+    assert "In repeat 1, CloudTrail held no record" in report.page(doc, records=running.records(r))
+
+
+def test_the_lost_record_check_names_a_late_record_and_says_nothing_where_the_kit_looked_for_none():
+    from arvaken_stop_test import report
+    assert report.records_said("aws", [(0.0, False), (240.0, False)]) == (
+        "The stop's own record reached CloudTrail in every repeat, by the time the kit first looked for it. "
+        "In repeat 2 it arrived 4 minutes after the kit first looked.")
+    assert report.records_said("aws", [(None, False)]) == ""          # your own trigger: no record looked for
+    assert report.records_said("aws", None) == ""
+    assert report.RECORD_WAIT["aws"] == running.TRAIL_WAIT
+    assert report.records_said("google_cloud", [(0.0, False)]).startswith("The stop's own record reached Cloud Audit Logs")
+
+
 def test_two_repeats_each_fire_time_and_take_the_stop_off_again():
     clock = Clock()
     aws = FakeAWS(clock)

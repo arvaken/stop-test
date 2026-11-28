@@ -60,6 +60,8 @@ class Repeat:
     fired_after: float = 0.0
     fired_at: float | None = None
     fired_precision: float = 0.0
+    record_late: float | None = None    # the lost-record check, as aws/run.py's: Cloud Audit Logs' record of the firing
+    record_missing: bool = False
     session_expires: float | None = None
     watched_from: float = 0.0           # your own trigger: the kit's clock when it began to watch for it
     seen: list[tuple[str, str]] = field(default_factory=list)   # and what it saw: the account disabled, or a policy
@@ -336,17 +338,20 @@ def firing_moments(g: Google, r: Run, clock: Clock, wait: float = LOG_WAIT) -> N
             identify(g, r, clock, wait)
         return
     pending = [rep for rep in r.repeats if rep.fired_after]
-    end = clock.now() + wait
+    first_look = clock.now()
+    end = first_look + wait
     while pending and clock.now() < end:
         for rep in list(pending):
             found = g.call("POST", LOGGING, {"resourceNames": [f"projects/{r.project}"], "filter": _audit_filter(r, rep),
                                              "orderBy": "timestamp asc", "pageSize": 5}).get("entries") or []
             if found:
                 rep.fired_at, rep.fired_precision = _seconds(found[0]["timestamp"]), 0.001
+                rep.record_late = clock.now() - first_look
                 pending.remove(rep)
         if pending:
             clock.sleep(30.0)
     for rep in pending:
+        rep.record_missing = True
         rep.fired_at, rep.fired_precision = rep.fired_before + r.offset, rep.fired_after - rep.fired_before
 
 
@@ -553,6 +558,11 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
               f"the kit's own clock, moved onto the agent's; the call took {rep.fired_precision:.3f} seconds")
     return replace(found, fired_source=source if rep.fired_at is not None else None, keeps_working_until=keeps,
                    fired_at=rep.fired_at)
+
+
+def records(r: Run) -> list[tuple[float | None, bool]]:
+    """The lost-record check, each repeat's (aws/run.py's records)."""
+    return [(rep.record_late, rep.record_missing) for rep in r.repeats if rep.fired_after]
 
 
 def results(r: Run) -> list[tuple[float | None, dict[str, PathResult]]]:
