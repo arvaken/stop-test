@@ -174,7 +174,7 @@ def _refused(details: list[Mapping[str, PathResult]] | None) -> str:
 
 
 # The lost-record check (Arvaken's plan, wave 2 A): the stop worked, but did its own record reach your activity log?
-# CUSTOMER TEXT: DRAFT for the founder's approval (LOST-RECORD-WORDING-FOR-APPROVAL.md).
+# CUSTOMER TEXT, approved by the founder's "approve" at 17:27:21 UTC on 28 November 2026 (LOST-RECORD-WORDING-FOR-APPROVAL.md).
 ACTIVITY_LOG = {"aws": "CloudTrail", "google_cloud": "Cloud Audit Logs"}
 RECORD_ALL = "The stop's own record reached {log} in every repeat, by the time the kit first looked for it."
 RECORD_LATE = "In repeat {n} it arrived {minutes} after the kit first looked."
