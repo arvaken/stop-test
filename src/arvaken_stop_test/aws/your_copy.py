@@ -137,7 +137,7 @@ SDK_ENTRY_NAME = "That entry's name, exactly as the file writes it: its kind of 
 # The kit asks once more for a time Arvaken's record wouldn't keep (sdk.time_fits); a second that doesn't fit is no record.
 # CUSTOMER TEXT: approved by the founder, word for word, 19:00:00 UTC on 2 November 2026 ("Approve both")
 # Claimed versus landed (sdk.claimed): asked after the entry's name; Enter skips it.
-# CUSTOMER TEXT: DRAFT for the founder's approval (/mnt/project-files/framework-stops/CLAIMED-LANDED-WORDING-FOR-APPROVAL.md).
+# CUSTOMER TEXT, approved by the founder's "approved" at 18:54:56 UTC on 28 November 2026 (CLAIMED-LANDED-WORDING-FOR-APPROVAL.md).
 SDK_CALL_KIND = ("If your SDK's record writes an entry for each call your agent makes, give that kind of entry's name, "
                  "exactly as the file writes it. The kit counts those entries after your mark, in the same file, to "
                  "compare with the calls that worked. It shows you only the count, and sends nothing. Press Enter to "

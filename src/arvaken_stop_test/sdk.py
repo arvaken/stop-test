@@ -266,7 +266,7 @@ def landed(beats: Sequence[Beat], start: float, end: float) -> int:
     return sum(1 for b in beats if b.ok and start < b.at <= end)
 
 
-# CUSTOMER TEXT: DRAFT for the founder's approval (/mnt/project-files/framework-stops/CLAIMED-LANDED-WORDING-FOR-APPROVAL.md).
+# CUSTOMER TEXT, approved by the founder's "approved" at 18:54:56 UTC on 28 November 2026 (CLAIMED-LANDED-WORDING-FOR-APPROVAL.md).
 CLAIMED_MATCH = ("After your mark, your SDK's record shows {claimed} {kind} entries, and {landed} of your copy's calls "
                  "worked. They match.")
 CLAIMED_FEWER = ("After your mark, your SDK's record shows {claimed} {kind} entries, but {landed} of your copy's calls "
