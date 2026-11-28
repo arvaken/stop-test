@@ -136,6 +136,12 @@ SDK_ENTRY_NAME = "That entry's name, exactly as the file writes it: its kind of 
 # The kit refuses a name that holds an email address (batch 5 (5)).
 # The kit asks once more for a time Arvaken's record wouldn't keep (sdk.time_fits); a second that doesn't fit is no record.
 # CUSTOMER TEXT: approved by the founder, word for word, 19:00:00 UTC on 2 November 2026 ("Approve both")
+# Claimed versus landed (sdk.claimed): asked after the entry's name; Enter skips it.
+# CUSTOMER TEXT, approved by the founder's "approved" at 18:54:56 UTC on 28 November 2026 (CLAIMED-LANDED-WORDING-FOR-APPROVAL.md).
+SDK_CALL_KIND = ("If your SDK's record writes an entry for each call your agent makes, give that kind of entry's name, "
+                 "exactly as the file writes it. The kit counts those entries after your mark, in the same file, to "
+                 "compare with the calls that worked. It shows you only the count, and sends nothing. Press Enter to "
+                 "skip:")
 TIME_DOES_NOT_FIT = ("That time is too long or has a character the kit doesn't keep. Give it again, in at most 64 "
                      "characters, with only letters, digits, spaces and . , : + / ( ) _ -.")
 # CUSTOMER TEXT: approved by the founder, word for word, 17:10:07 UTC on 2 November 2026 ("Approve as written")
@@ -217,6 +223,11 @@ def take_record(r: Run, ask: Callable[[str], str], read: Callable[[str], bytes])
         if EMAIL.search(name):
             return
     r.sdk_record = sdk.record(export, time, name)
+    kind = ask(SDK_CALL_KIND).strip()
+    if kind and not EMAIL.search(kind) and r.repeats and r.repeats[0].fired_after:
+        mark = r.repeats[0].fired_after + r.offset
+        beats = [b for path in r.repeats[0].beats.values() for b in path]
+        r.sdk_calls = (kind, sdk.claimed(export, kind, mark, mark + r.window), sdk.landed(beats, mark, mark + r.window))
 
 
 def runtime_of(own: dict[str, Any]) -> str | None:

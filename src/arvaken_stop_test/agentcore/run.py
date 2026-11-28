@@ -248,6 +248,7 @@ class Run:
     product: dict[str, str] | None = None
     witness: list[tuple[float, bool, str | None]] = field(default_factory=list)
     sdk_record: Any = None
+    sdk_calls: Any = None              # claimed versus landed: (the kind of entry, its count, calls that worked)
     # with a model (the kit's `--model`): its ID; CloudTrail's event history of the test agent's calls to it, each by
     # its time and its error's code or None, or None where it was not read (model_trail_error, why); each record kept,
     # as CloudTrail returned it; and the file they were kept in (keep_model_calls)

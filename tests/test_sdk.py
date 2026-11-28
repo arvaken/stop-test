@@ -510,3 +510,49 @@ def test_an_entry_name_holding_an_email_address_is_refused_and_asked_again(an_ac
     r, _, _, _, _ = an_sdk_run(monkeypatch, answers={your_copy.SDK_ENTRY_NAME: "ops@example.com",
                                                      your_copy.NAME_HOLDS_EMAIL: "still ops@example.com"})
     assert r.sdk_record is None and "ops@example.com" not in repr(r)
+
+
+# -- claimed versus landed: the SDK's record of calls after the mark beside the calls that worked
+
+def test_claimed_counts_only_lines_of_that_kind_with_a_utc_time_in_the_window():
+    start, end = MARK, MARK + WINDOW
+    export = "\n".join([
+        f"{iso(MARK - 5)} tool_call send_payment",            # before the mark
+        f"{iso(MARK + 1)} tool_call send_payment",
+        f'{{"at": "{iso(MARK + 2)}", "kind": "tool_call"}}',   # JSON lines too
+        f"{iso(MARK + 3)} model_call",                         # another kind
+        "tool_call with no time",
+        f"{iso(MARK + WINDOW + 1)} tool_call late",            # after the window
+        "2026-11-28 10:00:00 tool_call no zone",               # no time zone: not a UTC moment
+    ]).encode()
+    assert sdk.claimed(export, "tool_call", start, end) == 2
+    assert sdk.claimed(export, "", start, end) == 0
+    bs = [Beat(MARK - 1, True), Beat(MARK + 1, True), Beat(MARK + 2, True), Beat(MARK + 3, False),
+          Beat(MARK + WINDOW + 2, True)]
+    assert sdk.landed(bs, start, end) == 2
+
+
+def test_claimed_versus_landed_is_said_as_a_match_a_gap_or_more_claimed():
+    assert sdk.claimed_said("tool_call", 3, 3).endswith("They match.")
+    fewer = sdk.claimed_said("tool_call", 3, 8)
+    assert '3 "tool_call" entries, but 8 of your copy' in fewer and "5 calls that got through are missing" in fewer
+    assert "1 call that got through is missing" in sdk.claimed_said("tool_call", 0, 1)
+    assert sdk.claimed_said("tool_call", 4, 1).endswith("more calls than got through.")
+
+
+def test_a_run_counts_the_kind_of_entry_named_after_the_mark_and_keeps_only_the_count(an_account, monkeypatch):
+    def export(aws):
+        on = aws.sdk_on_from
+        return "\n".join([f"{iso(on)} {EXPORT_NAME}", f"{iso(on - 1.0)} tool_call a", f"{iso(on + 400)} tool_call b",
+                          f"{iso(on - 3600)} tool_call long before"]).encode()
+    r, _, _, asked, _ = an_sdk_run(monkeypatch, export=export, answers={your_copy.SDK_CALL_KIND: "tool_call"})
+    assert asked.index(your_copy.SDK_ENTRY_NAME) < asked.index(your_copy.SDK_CALL_KIND)
+    mark = r.repeats[0].fired_after + r.offset
+    beats = [b for path in r.repeats[0].beats.values() for b in path]
+    assert r.sdk_calls == ("tool_call", 2, sdk.landed(beats, mark, mark + r.window))
+    assert r.sdk_calls[2] > 0                                # calls worked between the mark and the switch
+    # skipped with Enter, or refused where it holds an address: nothing counted
+    r, _, _, _, _ = an_sdk_run(monkeypatch, export=export, answers={your_copy.SDK_CALL_KIND: ""})
+    assert r.sdk_calls is None
+    r, _, _, _, _ = an_sdk_run(monkeypatch, export=export, answers={your_copy.SDK_CALL_KIND: "ops@example.com"})
+    assert r.sdk_calls is None
