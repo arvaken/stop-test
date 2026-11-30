@@ -100,7 +100,10 @@ def test_the_script_pins_the_archive_on_this_release():
         pc.script("0.9", "b" * 64)
 
 
-# ---- the line's script, run as CloudShell runs it -------------------------------------------------------------------
+# ---- the line's script, run as CloudShell runs it (a Linux shell: not on Windows) ------------------------------------
+LINUX_SHELL = pytest.mark.skipif(os.name == "nt", reason="the line's script runs in AWS CloudShell, a Linux shell")
+
+
 def a_drill(tmp_path: Path, archive: bytes, *, pin: str | None = None) -> tuple[Path, Path]:
     served = tmp_path / "served" / "kit.tar.gz"
     served.parent.mkdir()
@@ -113,7 +116,7 @@ def a_drill(tmp_path: Path, archive: bytes, *, pin: str | None = None) -> tuple[
 
 
 def run_drill(drill: Path, mark: Path, *args: str, env: dict | None = None, tmp: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(drill), *args], capture_output=True, text=True, timeout=60,
+    return subprocess.run(["bash", str(drill), *args], capture_output=True, text=True, timeout=60, check=False,
                           env={**os.environ, "DRILL_MARK": str(mark), "TMPDIR": str(tmp), **(env or {})})
 
 
@@ -124,6 +127,7 @@ def tmpdir_of_its_own(tmp_path):
     return t
 
 
+@LINUX_SHELL
 def test_the_kit_runs_with_the_lines_arguments_and_leaves_nothing_behind(tmp_path, tmpdir_of_its_own):
     drill, mark = a_drill(tmp_path, built())
     done = run_drill(drill, mark, "aws", "run", "--stop", "arn:aws:iam::111122223333:policy/s", "--region",
@@ -135,6 +139,7 @@ def test_the_kit_runs_with_the_lines_arguments_and_leaves_nothing_behind(tmp_pat
     assert list(tmpdir_of_its_own.iterdir()) == [] and not drill.exists()
 
 
+@LINUX_SHELL
 def test_a_tampered_archive_is_refused_before_anything_runs(tmp_path, tmpdir_of_its_own):
     archive = built()
     drill, mark = a_drill(tmp_path, archive[:-1] + bytes([archive[-1] ^ 1]), pin=hashlib.sha256(archive).hexdigest())
@@ -143,18 +148,22 @@ def test_a_tampered_archive_is_refused_before_anything_runs(tmp_path, tmpdir_of_
     assert not mark.exists() and list(tmpdir_of_its_own.iterdir()) == []
 
 
+@LINUX_SHELL
 def test_a_failed_run_keeps_its_exit_code_and_still_leaves_nothing(tmp_path, tmpdir_of_its_own):
     drill, mark = a_drill(tmp_path, built())
     done = run_drill(drill, mark, "aws", "run", env={"DRILL_EXIT": "4"}, tmp=tmpdir_of_its_own)
     assert done.returncode == 4 and list(tmpdir_of_its_own.iterdir()) == []
 
 
+@LINUX_SHELL
 def test_with_no_arguments_it_runs_nothing():
-    done = subprocess.run(["bash", "-c", pc.script("0.9.0", "c" * 64)], capture_output=True, text=True, timeout=30)
+    done = subprocess.run(["bash", "-c", pc.script("0.9.0", "c" * 64)], capture_output=True, text=True, timeout=30,
+                          check=False)
     assert done.returncode == 2 and "needs the line from the Arvaken app" in done.stderr
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+@LINUX_SHELL
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGHUP"])
 def test_a_closed_session_waits_for_the_kit_to_finish_its_clean_up_then_removes_its_folder(tmp_path, tmpdir_of_its_own,
                                                                                             sig):
     drill, mark = a_drill(tmp_path, built())
@@ -166,7 +175,7 @@ def test_a_closed_session_waits_for_the_kit_to_finish_its_clean_up_then_removes_
             break
         time.sleep(0.05)
     assert list(tmpdir_of_its_own.iterdir())                    # the kit is running from its folder
-    os.killpg(p.pid, sig)                                       # as a closed tab signals the whole session
+    os.killpg(p.pid, getattr(signal, sig))                                       # as a closed tab signals the whole session
     assert p.wait(timeout=30) != 0
     assert "interrupted" in mark.read_text()                    # the kit saw the interrupt and finished first
     assert list(tmpdir_of_its_own.iterdir()) == []
