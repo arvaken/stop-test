@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# The stop test kit, version @VERSION@, as one pasted line in AWS CloudShell (Arvaken's back-end brief, P4). Run by the
+# line the Arvaken app shows on an agent's card, in CloudShell, signed in to the account to test. Nothing is installed:
+# the kit and the Python it runs on come in one archive, fetched into a folder of its own and removed on every exit.
+#
+# Two fingerprints are checked before anything runs: the line checks this file's SHA-256, and this file checks the
+# archive's. Both files are in the kit's signed release (SHA256SUMS, and Sigstore's signature beside each), so the
+# fingerprint in the line pins one exact release.
+#
+# The kit removes what it made in your account when the run ends, when you press Ctrl-C, and when CloudShell closes the
+# session (a hangup or a terminate is turned into the same interrupt). Its result files are written where you ran it.
+set -euo pipefail
+ARCHIVE_URL="@ARCHIVE_URL@"
+ARCHIVE_SHA256="@ARCHIVE_SHA256@"
+if [ "$#" -eq 0 ]; then
+  echo "This needs the line from the Arvaken app, which ends with what the drill should fire." >&2
+  exit 2
+fi
+case "$(uname -m)" in
+  x86_64) ;;
+  *) echo "This shell runs on $(uname -m), and the kit's archive is built for x86_64. Open AWS CloudShell and paste the line there." >&2
+     exit 2 ;;
+esac
+WORK="$(mktemp -d)"
+cleanup() { rm -rf "$WORK"; rm -f "$0"; }
+trap cleanup EXIT
+echo "Fetching the stop test kit @VERSION@ (about 55 MB) ..."
+curl -fsSL "$ARCHIVE_URL" -o "$WORK/kit.tar.gz"
+if ! echo "$ARCHIVE_SHA256  $WORK/kit.tar.gz" | sha256sum -c --quiet; then
+  echo "The archive does not match the fingerprint this script pins. Nothing was run." >&2
+  exit 3
+fi
+tar -xzf "$WORK/kit.tar.gz" -C "$WORK"
+rm -f "$WORK/kit.tar.gz"
+KIT="$WORK/arvaken-drill"
+# While the kit runs, this script waits for it whatever signal comes: the kit's own clean-up needs the folder it runs
+# from, which is removed only once it has finished.
+trap ':' HUP TERM INT
+set +e
+"$KIT/python/bin/python3" -I -B -c '
+import os, signal, sys
+sys.path[:0] = [sys.argv[1]]
+def interrupted(signum, frame):
+    # the session is gone: nothing can be printed to it, and a failed print must not cut the clean-up short
+    if signum == signal.SIGHUP:
+        quiet = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(quiet, 1)
+        os.dup2(quiet, 2)
+    raise KeyboardInterrupt
+signal.signal(signal.SIGHUP, interrupted)
+signal.signal(signal.SIGTERM, interrupted)
+from arvaken_stop_test.cli import main
+sys.exit(main(sys.argv[2:]))
+' "$KIT/site" "$@"
+status=$?
+set -e
+exit $status

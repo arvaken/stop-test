@@ -63,7 +63,7 @@ def test_a_release_builds_checks_hashes_and_signs_the_probe_as_the_readme_instal
     assert "uv build probe --out-dir dist" in release
     assert 'test "$probe" = "$version"' in release                   # the probe's version is the tag's
     assert '> "dist/probe-requirements-$version.txt"' in release
-    assert "requirements-*.txt probe-requirements-*.txt | tee SHA256SUMS" in release
+    assert "requirements-*.txt probe-requirements-*.txt drill-*.sh | tee SHA256SUMS" in release
     assert "./kit/dist/probe-requirements-*.txt" in release           # signed with the other files
     assert "-r probe-requirements-0.8.0.txt" in readme and "--no-deps --target" in readme
 
