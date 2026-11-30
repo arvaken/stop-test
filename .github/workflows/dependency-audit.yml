@@ -1,0 +1,30 @@
+name: dependency audit
+
+# uv.lock, every extra, against known vulnerabilities by pip-audit (Arvaken's code audit of 29 November 2026, F4): weekly,
+# and on a pull request that changes the lock. A finding listed in scripts/audit-triage.json passes; a new one fails.
+# Nothing here changes a version. Each action pinned to a full commit SHA, its release in a comment; uv and pip-audit to
+# exact versions.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  pull_request:
+    paths:
+      - uv.lock
+      - scripts/audit-triage.json
+      - scripts/ci_audit.py
+      - .github/workflows/dependency-audit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.12.23"
+      - run: python3 scripts/ci_audit.py python

@@ -1,0 +1,26 @@
+# Proposed updates, grouped weekly (Arvaken's code audit of 29 November 2026, F4): the workflows' actions and the
+# packages in uv.lock. A release is proposed only once it is 7 days old; every proposal is a pull request a maintainer
+# merges or closes. Actions stay pinned by commit.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      python:
+        patterns: ["*"]

@@ -1,0 +1,4 @@
+{
+  "_about": "Known dependency advisories, each with its suggested action (scripts/ci_audit.py). A finding listed here is printed and does not fail CI; a new one fails it. The first run, 30 November 2026, found none.",
+  "python": []
+}
