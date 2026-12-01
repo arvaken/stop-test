@@ -1,9 +1,9 @@
 """The command line: `stop-test aws plan|run|clean`, `stop-test agentcore plan|run|clean`, `stop-test agentcore-harness
-plan|run|clean`, `stop-test google plan|run|clean`, `stop-test host plan|run|clean`, and `stop-test verify` (the
+plan|run|clean`, `stop-test google plan|run|clean`, `stop-test azure plan|run|clean`, `stop-test host plan|run|clean`, and `stop-test verify` (the
 design's sections 2, 5 and 7; D532; on AgentCore, D618; on a host you control, D709: host/run.py).
 
 It uses your own credentials: on AWS as the AWS command line would find them, on Google Cloud the Google Cloud CLI's
-(gcloud), as Cloud Shell has them. It sends nothing to Arvaken. Before a run
+(gcloud), as Cloud Shell has them, and on Azure the Azure CLI's (az), as Azure Cloud Shell has them. It sends nothing to Arvaken. Before a run
 makes anything, it shows what it will make and asks you to type the run's name; with your own trigger, it warns first
 that your trigger may stop more than the test agent (D532, K4).
 
@@ -496,6 +496,63 @@ def _google(args, p) -> int:
                                                           records=running.records(r)))
     write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
     print(f"Wrote {out}, its page and its details. Nothing about your project was sent to Arvaken.")
+    print(f"Your result's reference: {result.reference(doc)}. It's the SHA-256 of the result's signature.")
+    return 0
+
+
+def _azure_stop(args) -> str:
+    from arvaken_stop_test.azure import fire
+    return fire.STOP_APP if args.stop_app else fire.REMOVE_ROLES
+
+
+def _azure_plan(args, run_name: str, subscription: str) -> str:
+    from arvaken_stop_test.azure.stack import names
+    n = names(run_name, subscription)
+    lines = [f"Run {run_name} in your subscription {subscription}, {args.region}:",
+             f"- creates a resource group {n['group']}, and in it a test agent, the Container App {n['app']}, with an",
+             f"  identity of its own; a second identity {n['second']}; and a storage account {n['storage']};",
+             (f"- uses your Container Apps environment {args.environment}, and changes nothing in it;" if args.environment
+              else f"- and a Container Apps environment {n['environment']} for the app;"),
+             ("- stops the test agent's app, and starts it again between repeats;" if args.stop_app else
+              "- removes the role assignment of the test agent's own identity, and makes it again between repeats;"),
+             f"- times each path for {int(args.window)} seconds after firing, {times(args.repeats)};",
+             f"- calls the test agent about {calls_for(args.window, args.repeats)} times;",
+             "- then removes its role assignments and its resource group, and names anything left."]
+    return "\n".join(lines)
+
+
+def _azure(args, p) -> int:
+    from arvaken_stop_test.azure import run as running
+    from arvaken_stop_test.azure.api import Azure, Tokens
+    from arvaken_stop_test.azure.stack import new_run
+    if args.action in ("plan", "run") and args.remove_role_assignments == args.stop_app:
+        p.error("give one of --remove-role-assignments or --stop-app")
+    subscription = args.subscription or Tokens().subscription()
+    run_name = args.run_name or new_run()
+    if args.action == "plan":
+        print(_azure_plan(args, run_name, subscription))
+        return 0
+    z = Azure(subscription, args.region)
+    if args.action == "clean":
+        r = running.Run(run=run_name, stop_ref="", window=0.0, subscription=subscription, region=args.region)
+        running.tear_down(z, r, running.Clock())
+        print("Nothing the kit made is left." if not r.left_behind else
+              "Left for you to delete:\n" + "\n".join(r.left_behind))
+        return 0
+    print(_azure_plan(args, run_name, subscription))
+    if input(f"Type {run_name} to go on: ").strip() != run_name:
+        print("Nothing was made.")
+        return 1
+    r, doc = running.run(z, _azure_stop(args), endpoint=args.endpoint, window=args.window, repeats=args.repeats,
+                         environment=args.environment, run_name=run_name, say=print)
+    out = Path(f"stop-test-{run_name}.json")
+    write(out, json.dumps(doc, indent=1, sort_keys=True))
+    details = running.details(r, doc)
+    write(Path(f"stop-test-{run_name}.html"), report.page(doc, [d for _, d in running.results(r)],
+                                                          lost=details["heartbeats_lost"]["by_code"],
+                                                          records=running.records(r)))
+    write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
+    print(f"Wrote {out}, its page and its details. Nothing about your subscription was sent to Arvaken.")
     print(f"Your result's reference: {result.reference(doc)}. It's the SHA-256 of the result's signature.")
     return 0
 
@@ -1331,6 +1388,30 @@ def _main(argv: list[str] | None = None) -> int:
     gclean.add_argument("--project", required=True)
     gclean.add_argument("--region", required=True)
     gclean.add_argument("--copy", default="", metavar="SERVICE", help=GOOGLE_CLEAN_COPY_HELP)
+    azure = sub.add_parser("azure", help="the stop test on Azure")
+    azure_sub = azure.add_subparsers(dest="action", required=True)
+    for name in ("plan", "run"):
+        a = azure_sub.add_parser(name)
+        a.add_argument("--remove-role-assignments", action="store_true",
+                       help="the stop is removing the role assignment of the agent's own identity")
+        a.add_argument("--stop-app", action="store_true", help="the stop is stopping the agent's Container App")
+        a.add_argument("--window", type=_duration, default=WINDOWS["azure"], help=_window_help("azure"))
+        a.add_argument("--repeats", type=int, default=1, help="1 to 5")
+        a.add_argument("--quick", action="store_true", help=QUICK_HELP)
+        a.add_argument("--send", action="store_true", help=SEND_HELP)
+        a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
+        a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
+        a.add_argument("--send-page", default=SEND_PAGE, help=argparse.SUPPRESS)
+        a.add_argument("--subscription", default="", help="your subscription's ID (default: az's current one)")
+        a.add_argument("--region", required=True)
+        a.add_argument("--environment", default="", metavar="RESOURCE_ID",
+                       help="a Container Apps environment of yours to put the test agent in; it is not changed")
+        a.add_argument("--run", dest="run_name", help="the run's name, if you are resuming one")
+        a.add_argument("--endpoint", default=ENDPOINT, help=argparse.SUPPRESS)
+    aclean = azure_sub.add_parser("clean", help="remove what an interrupted run left")
+    aclean.add_argument("--run", dest="run_name", required=True)
+    aclean.add_argument("--subscription", default="", help="your subscription's ID (default: az's current one)")
+    aclean.add_argument("--region", required=True)
     hosted = sub.add_parser("host", help=HOST_HELP["command"])
     hosted_sub = hosted.add_subparsers(dest="action", required=True)
     for name in ("plan", "run"):
@@ -1399,6 +1480,8 @@ def _main(argv: list[str] | None = None) -> int:
         return _host(args, p)
     if args.command == "google":
         return _google(args, p)
+    if args.command == "azure":
+        return _azure(args, p)
     if args.command == "agentcore":
         return _agentcore(args, p)
     if args.command == "agentcore-harness":

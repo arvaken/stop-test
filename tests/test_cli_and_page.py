@@ -240,16 +240,21 @@ def test_each_cloud_times_its_paths_for_its_own_window_by_default(capsys, monkey
     offers has a default window of its own (timing.WINDOWS), and its plan and its help say it: changing one cloud's
     leaves the other's as it was."""
     from arvaken_stop_test import timing
-    assert set(timing.WINDOWS) == {"aws", "google_cloud"}
+    assert set(timing.WINDOWS) == {"aws", "google_cloud", "azure"}
     monkeypatch.setitem(timing.WINDOWS, "aws", 600.0)
     cli.main(["aws", "plan", "--inline-deny", "--region", "eu-central-1", "--run", "r0123abcd"])
     cli.main(["google", "plan", "--deny-all", "--project", "my-test-project", "--region", "europe-west3",
               "--run", "r0123abcd"])
+    cli.main(["azure", "plan", "--remove-role-assignments", "--subscription", "00000000-1111-2222-3333-444444444444",
+              "--region", "swedencentral", "--run", "r0123abcd"])
     said = capsys.readouterr().out
     assert "- times each path for 600 seconds after firing, 1 time;" in said
     assert "- times each path for 900 seconds after firing, 1 time;" in said
+    # Azure's: a removed role assignment can take up to 10 minutes to take effect (H.4's design, approved 1 December)
+    assert "- times each path for 1800 seconds after firing, 1 time;" in said
     assert cli._window_help("aws") == "time after firing, e.g. 10m (default)"
     assert cli._window_help("google_cloud") == "time after firing, e.g. 15m (default)"
+    assert cli._window_help("azure") == "time after firing, e.g. 30m (default)"
 
 
 # The gateway option (--via; D561, section 5), on AWS.
