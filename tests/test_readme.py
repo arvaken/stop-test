@@ -232,8 +232,13 @@ COPY_WORDS = (
     "declared on that test agent alone, unless you fire your own, and times what actually stops.",
     "The kit sends Arvaken nothing about your account, unless you name a gateway or a subnet for the test agent's "
     "calls, or run it on a test copy of your own agent.",
-    "A result reaches Arvaken only if you submit it, and it names your account or project, the region the test ran in "
-    "and the resources the test used.",
+    # W42 (live readings), approved as written by the founder at 20:28:48 UTC on 30 November 2026 ("Approve all as
+    # written"), put after "only if you submit it"; the sentence it ended goes on as its own.
+    "A result reaches Arvaken only if you submit it or, while a run is going, if you turn on live readings with --live. "
+    "A result names your account or project, the region the test ran in and the resources the test used.",
+    "Add --live as well and, while the run is going, the kit sends each path's reading to Arvaken once a second: the "
+    "path, whether its call landed or was refused, and when. It sends nothing of your agent's work and no identifier of "
+    "your account. Without --live, nothing is sent during a run.",
     "Two of the kit's tests, of the open internet and of a key for a service outside your cloud, have the test agent "
     "call Arvaken's test address, stop-test.arvaken.com. Neither call carries anything of yours from the kit: the "
     "second carries only a random key the kit makes for the run. When you fire an in-agent SDK's switch yourself, the "
@@ -249,7 +254,7 @@ COPY_WORDS = (
     "later, and boto3, which Lambda's Python runtime has. Check its signature as you check the kit's, then install it "
     "with your copy's code:",
     "stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r "
-    "probe-requirements-0.8.0.txt",
+    "probe-requirements-0.9.0.txt",
     "Then, in your handler, before your agent's own work, hand the kit's calls to the probe:",
     "if heartbeat.is_mine(event): return heartbeat.run(event)",
     "On AgentCore, do the same in your entrypoint. For the running session, `heartbeat.run` gives back an iterator of "
@@ -358,7 +363,7 @@ GOOGLE_COPY_WORDS = (
     "On Google Cloud, the kit can run on a test copy that is a Cloud Run service, in the project and region you run the "
     "kit in. The probe tries the same four paths as the kit's Google test agent, from inside your copy. On Google Cloud "
     "it needs Python 3.9 or later and nothing else. Check its signature as on AWS, then install it in your copy's image:",
-    "pip install --require-hashes --no-deps -r probe-requirements-0.8.0.txt",
+    "pip install --require-hashes --no-deps -r probe-requirements-0.9.0.txt",
     "The kit calls your copy at its address, signed in as you, with a POST to `/` whose JSON body is the kit's call. In "
     "your service's handler for it, before your agent's own work, hand the kit's calls to the probe and send back what "
     "it gives as JSON. In Flask, for one:",

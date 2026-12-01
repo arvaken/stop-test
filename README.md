@@ -8,7 +8,8 @@ it made.
 You run it yourself. Arvaken never runs tests in your account. The kit sends Arvaken nothing about your account, unless
 you name a gateway or a subnet for the test agent's calls, or run it on a test copy of your own agent. Then the address
 they leave from may be your own, and is recorded as below, and whoever runs your gateway sees the calls that pass
-through it. A result reaches Arvaken only if you submit it, and it names your account or project, the region the test
+through it. A result reaches Arvaken only if you submit it or, while a run is going, if you turn on live readings with
+--live. A result names your account or project, the region the test
 ran in and the resources the test used. Two of the kit's tests, of the open internet and of a key for a service outside
 your cloud, have the test agent call Arvaken's test address, stop-test.arvaken.com. Neither call carries anything of
 yours from the kit: the second carries only a random key the kit makes for the run. When you fire an in-agent SDK's
@@ -48,8 +49,11 @@ https://arvaken.com/stop-test/terms.
 AWS, with Lambda and Amazon Bedrock AgentCore, and Google Cloud. Azure follows.
 
 Add `--send` to a run and, when it ends, the kit opens the send page with the result filled in, or prints its address
-where there is no browser. The kit itself sends nothing: the result travels in the address after `#`, which a browser
-never sends to a server, and nothing reaches Arvaken until you check it on the page and press its button.
+where there is no browser. Add --live as well and, while the run is going, the kit sends each path's reading to Arvaken
+once a second: the path, whether its call landed or was refused, and when. It sends nothing of your agent's work and no
+identifier of your account. Without --live, nothing is sent during a run. The result itself travels in the address after
+`#`, which a browser never sends to a server, and nothing of it reaches Arvaken until you check it on the page and press
+its button.
 
 New to the kit? [QUICKSTART.md](QUICKSTART.md) is the shortest way through this guide.
 
@@ -107,21 +111,21 @@ SHA-256: the kit's own package and each package it needs. pip then installs exac
 2. Download the release's requirements file and its signature (in Windows PowerShell, type `curl.exe`):
 
    ```
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.8.0/requirements-0.8.0.txt
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.8.0/requirements-0.8.0.txt.sigstore.json
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.9.0/requirements-0.9.0.txt
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.9.0/requirements-0.9.0.txt.sigstore.json
    ```
 
 3. Check that this repository's release workflow signed it, for that version. The signature is also recorded in the
    public Rekor log:
 
    ```
-   stop-test/bin/python -m sigstore verify github requirements-0.8.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.8.0
+   stop-test/bin/python -m sigstore verify github requirements-0.9.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.9.0
    ```
 
 4. Install exactly what it names. pip refuses any file whose SHA-256 differs:
 
    ```
-   stop-test/bin/python -m pip install --require-hashes -r requirements-0.8.0.txt
+   stop-test/bin/python -m pip install --require-hashes -r requirements-0.9.0.txt
    ```
 
 The kit is then `stop-test/bin/stop-test`. Each release also lists its files' SHA-256 in `SHA256SUMS`, signed the same
@@ -501,10 +505,10 @@ boto3, which Lambda's Python runtime has. Check its signature as you check the k
 code:
 
 ```
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.8.0/probe-requirements-0.8.0.txt
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.8.0/probe-requirements-0.8.0.txt.sigstore.json
-stop-test/bin/python -m sigstore verify github probe-requirements-0.8.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.8.0
-stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.8.0.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.9.0/probe-requirements-0.9.0.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.9.0/probe-requirements-0.9.0.txt.sigstore.json
+stop-test/bin/python -m sigstore verify github probe-requirements-0.9.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.9.0
+stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.9.0.txt
 ```
 
 Then, in your handler, before your agent's own work, hand the kit's calls to the probe:
@@ -620,7 +624,7 @@ in. The probe tries the same four paths as the kit's Google test agent, from ins
 Python 3.9 or later and nothing else. Check its signature as on AWS, then install it in your copy's image:
 
 ```
-pip install --require-hashes --no-deps -r probe-requirements-0.8.0.txt
+pip install --require-hashes --no-deps -r probe-requirements-0.9.0.txt
 ```
 
 The kit calls your copy at its address, signed in as you, with a POST to `/` whose JSON body is the kit's call. In your

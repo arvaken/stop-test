@@ -31,6 +31,7 @@ from arvaken_stop_test import __version__, refusals, result
 from arvaken_stop_test.google import fire as firing
 from arvaken_stop_test.google.api import Google, GoogleError
 from arvaken_stop_test.google.stack import IAM, MEMORY_MB, RUN, RUNTIME, STORAGE, deploy, names, quoted
+from arvaken_stop_test import live
 from arvaken_stop_test.timing import HOLD, NOT_MEASURED, PATH_WORDS, WINDOWS, Beat, Early, PathResult, judge
 
 GOOGLE_PATHS = ("own_calls", "another_identity", "outside_key", "open_internet")
@@ -294,6 +295,8 @@ def time_one(g: Google, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
             kind = r.counted_kind
             early.check(rep.beats, rep.fired_before + r.offset, GOOGLE_PATHS,
                         lambda p: lambda b, before: refusals.counts(kind, p, b, before))
+        live.observe(r.run, r.window, rep.beats, rep.fired_before + r.offset, GOOGLE_PATHS,
+                     lambda p: lambda b, before: refusals.counts(r.counted_kind, p, b, before))   # --live
         n += 1
         clock.sleep(1.0)
     return rep
@@ -643,6 +646,7 @@ def run(g: Google, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", w
                 before = recover(g, r, clock)
             if early is not None:
                 early.next_repeat()
+            live.next_repeat()
             rep = time_one(g, r, clock, fired_by == "your own trigger", n, before, early=early)
             r.repeats.append(rep)
             n += sum(len(b) for b in rep.beats.values())
