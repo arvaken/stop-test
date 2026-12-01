@@ -186,7 +186,7 @@ def test_removing_the_role_assignment_stops_its_own_calls_alone():
     r, doc = a_run(z, clock, firing.REMOVE_ROLES, window=600.0)
     assert outcomes(doc) == {"own_calls": "stopped", "another_identity": "not stopped",
                              "outside_key": "not stopped", "open_internet": "not stopped"}
-    assert doc["cloud"] == "azure" and doc["stop"]["kind"] == "remove its identity's role assignments"
+    assert doc["cloud"] == "azure" and doc["stop"]["kind"] == "remove its role assignments"
     assert doc["agent"]["kind"] == "azure-container-app" and doc["agent"]["ref"] == N["app_id"]
     assert result.check(doc) == doc
     deleted = [p for m, p in z.calls if m == "DELETE" and N["agent_role"] in p]

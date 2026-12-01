@@ -20,7 +20,9 @@ from collections.abc import Callable
 from arvaken_stop_test.azure.api import Azure, AzureError
 from arvaken_stop_test.azure.stack import APPS, LABEL, assign, names, role_description, role_url
 
-ROLES_KIND, STOP_APP_KIND = "remove its identity's role assignments", "stop the app"
+# By the names the stop map gives them (arvaken/arvaken, apps/customer/src/azure-stops.ts), so a result reads as the
+# declared stop it proves
+ROLES_KIND, STOP_APP_KIND = "remove its role assignments", "stop the app"
 REMOVE_ROLES, STOP_APP = "remove-role-assignments", "stop-app"
 # The Activity Log's operation for each kind's call
 OPERATIONS = {ROLES_KIND: "Microsoft.Authorization/roleAssignments/delete",
