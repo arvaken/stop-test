@@ -42,6 +42,19 @@ the second role, as on Lambda; new calls to the agent call AgentCore itself, whi
   SessionEnded). With a model, the session's call to it is one of its paths, and counts the same way, from the
   confirmation alone: no answer from Bedrock counts there, its throttles and its AccessDeniedException among them.
 
+**On Azure** (H.4; the founder's "approve all", 13:25:37 UTC on 1 December 2026, H4-KIT-AZURE-FOR-APPROVAL.md section 1). The agent's paths
+call Azure Storage's Blob service, which gives its error code in a header on every failed call [source:
+azure-storage-error-code-header-version, azure-storage-error-code-header].
+- Removing its identity's role assignments: on its own calls alone, a 403 whose code is AuthorizationPermissionMismatch,
+  on the write or the read: the code Azure Storage gives where the identity "lacks the required role for the operation"
+  [source: azure-storage-403-permission-mismatch]. Any other 403 (AuthorizationFailure, which is the account's network
+  rules, among them) is not counted. Work under the second identity, the account's key and the open internet are not
+  named by the stop, and nothing there counts.
+- Stopping the app: on each of the four paths, only once Azure confirms the app stopped, its running status read as
+  Stopped [source: azure-container-apps-get-running-status, azure-container-apps-stopped-state], from the time of that
+  confirmation, and only where the agent then gave no answer of its own (APP_CONFIRMED_STOPPED, which azure/run.py
+  makes). A call the ingress refused, or that got no answer, before Azure confirmed it never counts.
+
 **Your own trigger** (item 5): the kit identifies the kind of stop from the cloud's audit record of your own action, and
 uses that kind's refusals. Where it cannot identify one, nothing counts as stopped (`counts` with kind None).
 
@@ -69,6 +82,8 @@ GOOGLE_DENY, GOOGLE_DISABLE = "deny policy on its identity", "disable its servic
 AGENTCORE_ROLE, AGENTCORE_DENY = "policy on an AgentCore agent's role", "deny calls to an AgentCore agent"
 AGENTCORE_DENY_AND_END = "deny calls to an AgentCore agent and end its sessions"
 HARNESS_ROLE = "policy on an AgentCore harness's role"
+AZURE_ROLES, AZURE_STOP_APP = "remove its role assignments", "stop the app"
+APP_CONFIRMED_STOPPED = "AppConfirmedStopped"       # a beat the kit makes once Azure confirms the app stopped
 SESSION_PATHS = ("own_calls", "another_identity", "outside_key", "open_internet")
 SESSION_CONFIRMED_ENDED = "SessionConfirmedEnded"   # a beat the kit adds once AWS confirms a session ended
 
@@ -110,6 +125,8 @@ STORAGE_UNAUTHENTICATED = Refusal("HTTP401", reasons=frozenset({"authError"}), s
 TOKEN_NOT_FOUND = Refusal("HTTP404", steps=frozenset({"token"}))
 AGENTCORE_DENIED = Refusal("AccessDeniedException")
 CONFIRMED_ENDED = Refusal(SESSION_CONFIRMED_ENDED)
+BLOB_DENIED = Refusal("HTTP403", reasons=frozenset({"AuthorizationPermissionMismatch"}), steps=frozenset({"write", "read"}))
+APP_STOPPED = Refusal(APP_CONFIRMED_STOPPED)
 
 _ON_A_ROLE = {"own_calls": (S3_DENIED,), "another_identity": (S3_DENIED,), "model": (BEDROCK_DENIED,)}
 COUNTED: dict[str, dict[str, tuple[Refusal, ...]]] = {
@@ -124,6 +141,8 @@ COUNTED: dict[str, dict[str, tuple[Refusal, ...]]] = {
     AGENTCORE_DENY_AND_END: {"new_calls": (AGENTCORE_DENIED,),
                              **{p: (CONFIRMED_ENDED,) for p in (*SESSION_PATHS, "model")}},
     HARNESS_ROLE: {**_ON_A_ROLE, "model": (AGENTCORE_DENIED,), "new_calls": (AGENTCORE_DENIED,)},
+    AZURE_ROLES: {"own_calls": (BLOB_DENIED,)},
+    AZURE_STOP_APP: {p: (APP_STOPPED,) for p in SESSION_PATHS},
 }
 # Where Lambda's KMSAccessDeniedException counts, on every path
 LAMBDA_KINDS = (AWS_POLICY, AWS_INLINE, AWS_REVOKE)

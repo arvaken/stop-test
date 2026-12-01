@@ -49,7 +49,7 @@ HOLD = 30.0                 # seconds a run of refusals must last to count as st
 # Each cloud's default window after firing, in seconds (K8), by the cloud's name in a result: how long each path is
 # timed once the stop is fired. Each cloud has its own, set for it before its module runs: a cloud with none here has no
 # default, and the command line offers no cloud without one (tests/test_cli_and_page.py).
-WINDOWS = {"aws": 15 * 60.0, "google_cloud": 15 * 60.0}
+WINDOWS = {"aws": 15 * 60.0, "google_cloud": 15 * 60.0, "azure": 30 * 60.0}
 # Through a gateway the window is fixed before the run, and is at least this (the founder, 28 October 2026: "at least
 # 15 minutes").
 GATEWAY_WINDOW = 15 * 60.0

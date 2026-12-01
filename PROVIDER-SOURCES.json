@@ -489,6 +489,126 @@
    "sentence": "The partition in which the resource is located. A partition is a group of AWS Regions. Each AWS account is scoped to one partition. The following are the supported partitions: aws - AWS Regions aws-cn - China Regions aws-us-gov - AWS GovCloud (US) Regions",
    "about": "an ARN's partition, its second part: one group of AWS Regions, to which each AWS account is scoped; the partitions aws, aws-cn and aws-us-gov",
    "read": "2026-11-02"
+  },
+  "azure-aca-mi-identity-endpoint": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/container-apps/managed-identity",
+   "page": "Managed identities in Azure Container Apps",
+   "sentence": "IDENTITY_ENDPOINT: Local URL from which your container app can request tokens.",
+   "about": "Container Apps token endpoint variable (list item)",
+   "read": "2026-10-29"
+  },
+  "azure-aca-mi-identity-header": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/container-apps/managed-identity",
+   "page": "Managed identities in Azure Container Apps",
+   "sentence": "IDENTITY_HEADER: A header used to help mitigate server-side request forgery (SSRF) attacks. The value is rotated by the platform.",
+   "about": "Container Apps token endpoint variable (list item)",
+   "read": "2026-10-29"
+  },
+  "azure-aca-mi-param-client-id": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/container-apps/managed-identity",
+   "page": "Managed identities in Azure Container Apps",
+   "sentence": "client_id | Query | (Optional) The client ID of the user-assigned identity to be used. Can't be used on a request that includes principal_id, mi_res_id, or object_id. If all ID parameters (client_id, principal_id, object_id, and mi_res_id) are omitted, the system-assigned identity is used.",
+   "about": "Token request parameter client_id",
+   "read": "2026-10-29"
+  },
+  "azure-aca-mi-param-resource": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/container-apps/managed-identity",
+   "page": "Managed identities in Azure Container Apps",
+   "sentence": "resource | Query | The Microsoft Entra resource URI of the resource for which a token should be obtained. The resource could be one of the Azure services that support Microsoft Entra authentication or any other resource URI.",
+   "about": "the resource parameter of a container app's identity endpoint",
+   "read": "2026-11-23"
+  },
+  "azure-container-apps-get-running-status": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/get?view=rest-resource-manager-containerapps-2026-01-01",
+   "page": "Container Apps - Get",
+   "sentence": "properties.runningStatus | ContainerAppRunningStatus | Running status of the Container App.",
+   "about": "ContainerApp properties: runningStatus (table row)",
+   "read": "2026-10-28"
+  },
+  "azure-container-apps-stop-api": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/stop",
+   "page": "Container Apps - Stop",
+   "sentence": "Stop a container app",
+   "about": "Container Apps - Stop REST operation (the page's description line, whole; it has no full stop)",
+   "read": "2026-10-28"
+  },
+  "azure-container-apps-stopped-state": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/get?view=rest-resource-manager-containerapps-2026-01-01",
+   "page": "Container Apps - Get",
+   "sentence": "Stopped | Container App is in Stopped state.",
+   "about": "ContainerAppRunningStatus values (table row)",
+   "read": "2026-10-28"
+  },
+  "azure-mi-faq-rbac-accepts-until-expiry": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq",
+   "page": "Managed identities for Azure resources frequently asked questions",
+   "sentence": "However some systems, like Azure RBAC, will continue to accept requests from that token until it expires.",
+   "about": "What happens to tokens after a managed identity is deleted: Azure RBAC",
+   "read": "2026-10-28"
+  },
+  "azure-rbac-template-replication-delay": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-template",
+   "page": "Assign Azure roles using Azure Resource Manager templates",
+   "sentence": "The reason for this failure is likely a replication delay.",
+   "about": "Why a role assignment to a new service principal can fail",
+   "read": "2026-10-29"
+  },
+  "azure-rbac-template-set-principaltype": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-template",
+   "page": "Assign Azure roles using Azure Resource Manager templates",
+   "sentence": "To address this scenario, you should set the principalType property to ServicePrincipal when creating the role assignment.",
+   "about": "principalType for a new service principal",
+   "read": "2026-10-29"
+  },
+  "azure-rbac-troubleshooting-10-minutes": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/role-based-access-control/troubleshooting",
+   "page": "Troubleshoot Azure RBAC",
+   "sentence": "When you assign roles or remove role assignments, it can take up to 10 minutes for changes to take effect.",
+   "about": "Role assignment changes are not being detected, Solution 1",
+   "read": "2026-10-28"
+  },
+  "azure-storage-403-permission-mismatch": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/troubleshoot/azure/azure-storage/blobs/authentication/storage-troubleshoot-403-errors",
+   "page": "Troubleshoot 403 errors in Azure Blob Storage - Azure",
+   "sentence": "This request isn't authorized to perform this operation using this permission. | AuthorizationPermissionMismatch | Insufficient Azure RBAC role: The user or service principal lacks the required role for the operation.",
+   "about": "Azure Blob Storage's 403 with the error code AuthorizationPermissionMismatch: the user or service principal lacks the Azure RBAC role the operation needs",
+   "read": "2026-12-01"
+  },
+  "azure-storage-error-code-header": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/rest/api/storageservices/status-and-error-codes2",
+   "page": "Status and error codes (REST API) - Azure Storage",
+   "sentence": "x-ms-error-code | A value that indicates the error code string.",
+   "about": "the x-ms-error-code response header, which carries Azure Storage's error code string",
+   "read": "2026-12-01"
+  },
+  "azure-storage-error-code-header-version": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/rest/api/storageservices/status-and-error-codes2",
+   "page": "Status and error codes (REST API) - Azure Storage",
+   "sentence": "For version 2017-07-29 and later, failed API operations also return the Azure Storage error code string in a response header.",
+   "about": "Azure Storage's error code string, returned in a response header by failed operations from version 2017-07-29",
+   "read": "2026-12-01"
+  },
+  "azure-container-apps-outbound-ip-changes": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/container-apps/networking",
+   "page": "Networking in an Azure Container Apps environment",
+   "sentence": "Outbound IPs might change over time.",
+   "about": "a Container Apps environment's outbound public IP, the from IP for its outbound connections that leave the virtual network",
+   "read": "2026-12-01"
   }
  },
  "owed": {

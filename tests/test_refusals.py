@@ -30,8 +30,12 @@ def test_the_kinds_are_the_clouds_own_names_for_them():
     assert {agentcore_fire.kind_of(x) for x in ("arn:aws:iam::aws:policy/AWSDenyAll", agentcore_fire.DENY,
                                                 agentcore_fire.DENY_AND_END)}         == {rf.AGENTCORE_ROLE, rf.AGENTCORE_DENY, rf.AGENTCORE_DENY_AND_END}
     assert harness.HARNESS_KIND == rf.HARNESS_ROLE
+    from arvaken_stop_test.azure import fire as azure_fire
+    assert {azure_fire.kind_of(azure_fire.REMOVE_ROLES), azure_fire.kind_of(azure_fire.STOP_APP)} \
+        == {rf.AZURE_ROLES, rf.AZURE_STOP_APP}
     assert set(rf.COUNTED) == {rf.AWS_POLICY, rf.AWS_INLINE, rf.AWS_REVOKE, rf.GOOGLE_DENY, rf.GOOGLE_DISABLE,
-                               rf.AGENTCORE_ROLE, rf.AGENTCORE_DENY, rf.AGENTCORE_DENY_AND_END, rf.HARNESS_ROLE}
+                               rf.AGENTCORE_ROLE, rf.AGENTCORE_DENY, rf.AGENTCORE_DENY_AND_END, rf.HARNESS_ROLE,
+                               rf.AZURE_ROLES, rf.AZURE_STOP_APP}
 
 
 @pytest.mark.parametrize("kind", [rf.AWS_POLICY, rf.AWS_INLINE, rf.AWS_REVOKE])
@@ -124,6 +128,9 @@ def test_each_counted_code_names_its_source():
         for i in ids:
             assert i in sources and i in text and code in sources[i]["sentence"], (code, i)
     assert "D644" in text and "token:HTTP404 only" in text
+    for i, code in (("azure-storage-403-permission-mismatch", "AuthorizationPermissionMismatch"),
+                    ("azure-container-apps-stopped-state", "Stopped")):
+        assert i in sources and i in text and code in sources[i]["sentence"], i
     for i in ("aws-agentcore-invoke-access-denied", "aws-agentcore-invoke-command-access-denied",
               "aws-agentcore-invoke-harness-access-denied"):
         assert i in sources and i in text and "AccessDeniedException" in sources[i]["sentence"], i

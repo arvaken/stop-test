@@ -175,12 +175,12 @@ def _refused(details: list[Mapping[str, PathResult]] | None) -> str:
 
 # The lost-record check (Arvaken's plan, wave 2 A): the stop worked, but did its own record reach your activity log?
 # CUSTOMER TEXT, approved by the founder's "approve" at 17:27:21 UTC on 28 November 2026 (LOST-RECORD-WORDING-FOR-APPROVAL.md).
-ACTIVITY_LOG = {"aws": "CloudTrail", "google_cloud": "Cloud Audit Logs"}
+ACTIVITY_LOG = {"aws": "CloudTrail", "google_cloud": "Cloud Audit Logs", "azure": "Azure Activity Log"}
 RECORD_ALL = "The stop's own record reached {log} in every repeat, by the time the kit first looked for it."
 RECORD_LATE = "In repeat {n} it arrived {minutes} after the kit first looked."
 RECORD_MISSING = ("In repeat {n}, {log} held no record of the stop {minutes} after the kit first looked. The stop was "
                   "fired, but its own record was lost or late, so that repeat is timed from the kit's own clock.")
-RECORD_WAIT = {"aws": 900.0, "google_cloud": 600.0}       # aws/run.py's TRAIL_WAIT, google/run.py's LOG_WAIT
+RECORD_WAIT = {"aws": 900.0, "google_cloud": 600.0, "azure": 900.0}   # each run.py's wait for the record
 
 
 def _minutes(seconds: float) -> str:
