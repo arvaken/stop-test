@@ -19,7 +19,6 @@ import pytest
 from arvaken_stop_test import refusals, result
 from arvaken_stop_test.azure import fire as firing
 from arvaken_stop_test.azure import run as running
-from arvaken_stop_test.azure.agent import shared_key
 from arvaken_stop_test.azure.api import AzureError
 from arvaken_stop_test.azure.stack import BLOB_CONTRIBUTOR, CODE_LIMIT, IMAGE, LABEL, agent_code, names
 
@@ -117,8 +116,6 @@ class FakeAzure:
         if p.endswith("/start"):
             self.started_at = now
             return {}
-        if p.endswith("/listKeys"):
-            return {"keys": [{"keyName": "key1", "value": "c2VjcmV0LWtleQ=="}]}
         group_gone = self.group_deleted is not None and now >= self.group_deleted + 300 and not self.group_stays
         if p == N["group_id"]:
             if method == "DELETE":
@@ -223,7 +220,8 @@ def test_the_app_runs_pythons_own_image_with_its_secrets_by_reference():
     assert container["image"] == IMAGE and "@sha256:" in IMAGE
     env = {e["name"]: e for e in container["env"]}
     assert env["RUN_KEY"] == {"name": "RUN_KEY", "secretRef": "run-key"}  # pragma: allowlist secret
-    assert env["STORAGE_KEY"] == {"name": "STORAGE_KEY", "secretRef": "storage-key"}  # pragma: allowlist secret
+    assert env["OUTSIDE_KEY"] == {"name": "OUTSIDE_KEY", "secretRef": "outside-key"}  # pragma: allowlist secret
+    assert env["ENDPOINT"]["value"] == ENDPOINT
     assert app["properties"]["template"]["scale"] == {"minReplicas": 1, "maxReplicas": 1}
     assert app["tags"] == {LABEL: RUN_NAME}
     assert app["identity"]["type"] == "SystemAssigned,UserAssigned"
@@ -296,21 +294,7 @@ def test_the_agent_code_is_the_standard_library_alone_and_small():
     assert len(code.encode()) <= CODE_LIMIT and not code.startswith('"""')
     imports = {a.name.split(".")[0] for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Import) for a in n.names}
     imports |= {n.module.split(".")[0] for n in ast.walk(ast.parse(code)) if isinstance(n, ast.ImportFrom)}
-    assert imports <= {"base64", "hashlib", "hmac", "json", "os", "time", "urllib", "email", "http"}
-
-
-def test_shared_key_signs_what_azure_storage_asks_for():
-    """The string to sign, by hand from Azure Storage's Shared Key rules, for a PUT of one byte."""
-    import base64
-    import hashlib
-    import hmac
-    ms = {"x-ms-version": "2023-11-03", "x-ms-date": "Mon, 01 Dec 2026 12:00:00 GMT", "x-ms-blob-type": "BlockBlob"}
-    key = base64.b64encode(b"k" * 32).decode()
-    expected = ("PUT\n\n\n1\n\ntext/plain\n\n\n\n\n\n\n"
-                "x-ms-blob-type:BlockBlob\nx-ms-date:Mon, 01 Dec 2026 12:00:00 GMT\nx-ms-version:2023-11-03\n"
-                "/acct/c/key/1")
-    sig = base64.b64encode(hmac.new(b"k" * 32, expected.encode(), hashlib.sha256).digest()).decode()
-    assert shared_key("acct", key, "PUT", 1, "text/plain", ms, "/c/key/1") == f"SharedKey acct:{sig}"
+    assert imports <= {"hmac", "json", "os", "time", "urllib", "http"}
 
 
 # -- the refusals (proposed to the founder, 1 December 2026) ------------------------------------------------------------

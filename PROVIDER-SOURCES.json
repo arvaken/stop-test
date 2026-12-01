@@ -586,14 +586,6 @@
    "about": "Azure Blob Storage's 403 with the error code AuthorizationPermissionMismatch: the user or service principal lacks the Azure RBAC role the operation needs",
    "read": "2026-12-01"
   },
-  "azure-storage-authorize-anyone-with-key": {
-   "cloud": "azure",
-   "url": "https://learn.microsoft.com/en-us/azure/storage/common/authorize-data-access",
-   "page": "Authorize operations for data access",
-   "sentence": "Anyone who has the access key is able to authorize requests against the storage account, and effectively has access to all the data.",
-   "about": "Shared Key (account access key) authorization",
-   "read": "2026-10-28"
-  },
   "azure-storage-error-code-header": {
    "cloud": "azure",
    "url": "https://learn.microsoft.com/en-us/rest/api/storageservices/status-and-error-codes2",

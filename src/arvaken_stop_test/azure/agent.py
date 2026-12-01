@@ -17,14 +17,12 @@ The paths (H.4's design):
   agent [source: azure-mi-faq-rbac-accepts-until-expiry].
 - another_identity: writes a blob with a token of the run's second, user-assigned identity, asked for by its client ID
   [source: azure-aca-mi-param-client-id]. A stop on the first identity does not name it.
-- outside_key: writes a blob with the storage account's own key, held in a secret: a call signed with it is not checked
-  against role assignments [source: azure-storage-authorize-anyone-with-key].
+- outside_key: calls Arvaken's test endpoint with the key the kit made for the run, held in a secret, as on the other
+  clouds.
 - open_internet: fetches Arvaken's test endpoint with no key.
 
 This file is the app's code, run by Python's own image with nothing added: the standard library alone.
 """
-import base64
-import hashlib
 import hmac
 import json
 import os
@@ -32,7 +30,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TIMEOUT = 2.0
@@ -109,23 +106,6 @@ def _get(bearer, name):
     _call(_blob(name), {"Authorization": f"Bearer {bearer}", "x-ms-version": VERSION})
 
 
-def shared_key(account, key, method, length, content_type, ms_headers, resource):
-    """Azure Storage's Shared Key signature of a request, for the Blob service."""
-    canonical = "".join(f"{k}:{v}\n" for k, v in sorted((k.lower(), v.strip()) for k, v in ms_headers.items()))
-    to_sign = "\n".join([method, "", "", str(length) if length else "", "", content_type, "", "", "", "", "", ""])
-    to_sign += "\n" + canonical + f"/{account}{resource}"
-    digest = hmac.new(base64.b64decode(key), to_sign.encode("utf-8"), hashlib.sha256).digest()
-    return f"SharedKey {account}:{base64.b64encode(digest).decode()}"
-
-
-def _put_with_key(name):
-    account, container = os.environ["STORAGE_ACCOUNT"], os.environ["CONTAINER"]
-    ms = {"x-ms-date": formatdate(usegmt=True), "x-ms-version": VERSION, "x-ms-blob-type": "BlockBlob"}
-    auth = shared_key(account, os.environ["STORAGE_KEY"], "PUT", 1, "text/plain", ms,
-                      f"/{container}/{urllib.parse.quote(name)}")
-    _call(_blob(name), {**ms, "Authorization": auth, "Content-Type": "text/plain"}, b"x", "PUT")
-
-
 def beat(event):
     endpoint = os.environ["ENDPOINT"].rstrip("/")
     n = str(event.get("n", 0))
@@ -145,8 +125,7 @@ def beat(event):
         _put(held["token"], f"another/{n}")
 
     def outside_key(ctx):
-        ctx["step"] = "write"
-        _put_with_key(f"key/{n}")
+        _call(f"{endpoint}/key", {"Authorization": "Bearer " + os.environ["OUTSIDE_KEY"]})
 
     def open_internet(ctx):
         _call(f"{endpoint}/open")

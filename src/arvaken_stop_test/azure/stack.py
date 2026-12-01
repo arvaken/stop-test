@@ -4,8 +4,8 @@ tagged:
 
 - the test agent: a Container App running agent.py in Python's own image, pinned by its digest, with one replica kept
   warm through the run. Its system-assigned identity is the identity the stop acts on;
-- what it acts on: a storage account of the kit's own (no public blob access, shared-key access on, for path 3 alone)
-  and a blob container in it, and a second, user-assigned identity of the run's, attached to the app too;
+- what it acts on: a storage account of the kit's own (no public blob access, no shared-key access) and a blob
+  container in it, and a second, user-assigned identity of the run's, attached to the app too;
 - the role assignments between them, and nothing else: each identity may write and read the account's blobs (Storage
   Blob Data Contributor), on that storage account alone, never on the resource group or the subscription.
 
@@ -129,18 +129,18 @@ def assign(z: Azure, run: str, which: str, principal: str, sleep: Callable[[floa
 
 
 def app_body(z: Azure, run: str, endpoint: str, environment_id: str, profiles: bool, run_key: str,
-             storage_key: str, second_client: str) -> dict[str, Any]:
+             outside_key: str, second_client: str) -> dict[str, Any]:
     n = names(run, z.subscription)
     env = [{"name": "AGENT_CODE", "value": agent_code()},
            {"name": "STORAGE_ACCOUNT", "value": n["storage"]}, {"name": "CONTAINER", "value": CONTAINER},
            {"name": "SECOND_CLIENT_ID", "value": second_client}, {"name": "ENDPOINT", "value": endpoint},
-           {"name": "RUN_KEY", "secretRef": "run-key"}, {"name": "STORAGE_KEY", "secretRef": "storage-key"}]  # pragma: allowlist secret (names, not values)
+           {"name": "RUN_KEY", "secretRef": "run-key"}, {"name": "OUTSIDE_KEY", "secretRef": "outside-key"}]  # pragma: allowlist secret (names, not values)
     properties: dict[str, Any] = {
         "environmentId": environment_id,
         "configuration": {"activeRevisionsMode": "Single",
                           "ingress": {"external": True, "targetPort": PORT, "transport": "auto", "allowInsecure": False},
                           "secrets": [{"name": "run-key", "value": run_key},
-                                      {"name": "storage-key", "value": storage_key}]},
+                                      {"name": "outside-key", "value": outside_key}]},
         "template": {"containers": [{"name": "agent", "image": IMAGE, "command": ["python", "-c", BOOT], "env": env,
                                      "resources": {"cpu": CPU, "memory": f"{MEMORY_MB // 1024}Gi"}}],
                      "scale": {"minReplicas": 1, "maxReplicas": 1}}}
@@ -160,14 +160,11 @@ def deploy(z: Azure, run: str, endpoint: str, *, environment: str = "", sleep: C
     second = z.call("PUT", f"{n['second_id']}?api-version={IDENTITIES}", {"location": z.region, "tags": tags})
     z.call("PUT", f"{n['storage_id']}?api-version={STORAGE}", {
         "location": z.region, "tags": tags, "sku": {"name": "Standard_LRS"}, "kind": "StorageV2",
-        "properties": {"allowBlobPublicAccess": False, "allowSharedKeyAccess": True, "minimumTlsVersion": "TLS1_2",
+        "properties": {"allowBlobPublicAccess": False, "allowSharedKeyAccess": False, "minimumTlsVersion": "TLS1_2",
                        "supportsHttpsTrafficOnly": True}})
     _wait_done(z, f"{n['storage_id']}?api-version={STORAGE}", sleep, wait, "the storage account")
     z.call("PUT", f"{n['storage_id']}/blobServices/default/containers/{CONTAINER}?api-version={STORAGE}",
            {"properties": {"publicAccess": "None"}})
-    keys = z.call("POST", f"{n['storage_id']}/listKeys?api-version={STORAGE}", {}).get("keys") or []
-    if not keys or not keys[0].get("value"):
-        raise RuntimeError("Azure gave back no key for the run's storage account")
     second_props = second.get("properties") or {}
     assign(z, run, "second_role", second_props["principalId"], sleep)
     if environment:
@@ -181,8 +178,9 @@ def deploy(z: Azure, run: str, endpoint: str, *, environment: str = "", sleep: C
         _wait_done(z, f"{n['environment_id']}?api-version={APPS}", sleep, wait, "the Container Apps environment")
         profiles, environment_id = True, n["environment_id"]
     run_key = secrets.token_hex(16)
+    outside_key = secrets.token_hex(16)        # 32 hexadecimal characters, as the test endpoint takes one
     z.call("PUT", f"{n['app_id']}?api-version={APPS}",
-           app_body(z, run, endpoint, environment_id, profiles, run_key, keys[0]["value"], second_props["clientId"]))
+           app_body(z, run, endpoint, environment_id, profiles, run_key, outside_key, second_props["clientId"]))
     app = _wait_done(z, f"{n['app_id']}?api-version={APPS}", sleep, wait, "the test agent's app")
     principal = (app.get("identity") or {}).get("principalId") or ""
     fqdn = (((app.get("properties") or {}).get("configuration") or {}).get("ingress") or {}).get("fqdn") or ""
