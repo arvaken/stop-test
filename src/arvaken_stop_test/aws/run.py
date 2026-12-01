@@ -68,6 +68,7 @@ from typing import Any
 from arvaken_stop_test import __version__, refusals, result
 from arvaken_stop_test.aws import fire as firing
 from arvaken_stop_test.aws.stack import MEMORY_MB, RUNTIME, TAG, is_model_id, names, template_body
+from arvaken_stop_test import live
 from arvaken_stop_test.timing import (GATEWAY_WINDOW, HOLD, NOT_MEASURED, NOT_RUN, PATH_WORDS, REFUSED_AT_THE_MARK,
                                       WINDOWS, Beat, Early, PathResult, judge)
 
@@ -549,6 +550,8 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
             each_second()
         if early is not None:
             early.check(rep.beats, rep.fired_before + r.offset, r.paths, lambda p: _counts(r, r.counted_kind, p))
+        live.observe(r.run, r.window, rep.beats, rep.fired_before + r.offset, r.paths,
+                     lambda p: _counts(r, r.counted_kind, p))      # --live: a view, sent as taken; nothing without it
         n += 1
         clock.sleep(1.0)
     return rep
@@ -1131,6 +1134,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
                 before = recover(c, r, clock)
             if early is not None:
                 early.next_repeat()
+            live.next_repeat()
             rep = time_one(c, r, clock, fired_by == "your own trigger", n, before, mark=mark if via else None,
                            say=say, early=early)
             r.repeats.append(rep)

@@ -102,6 +102,7 @@ from arvaken_stop_test.aws import fire as aws_fire
 from arvaken_stop_test.aws.run import MODEL_DID_NOT_WORK
 from arvaken_stop_test.aws.stack import model_resources
 from arvaken_stop_test.aws.your_copy import PAGE_GAP
+from arvaken_stop_test import live
 from arvaken_stop_test.timing import (HOLD, NOT_MEASURED, NOT_RUN, NOT_STOPPED, PATH_WORDS, WINDOWS, Beat, Early,
                                       PathResult, judge)
 
@@ -612,6 +613,8 @@ def time_one(c: Clients, r: Run, clock: Clock, say: Callable[[str], None] = lamb
             if early is not None and mark is None and r.stop_ref != firing.DENY_AND_END:
                 early.check(rep.beats, rep.fired_before + r.offset, [p for p in r.session_paths if p != MODEL],
                             lambda p: (lambda b, before: refusals.counts(r.stop_kind, p, b, before)))
+            live.observe(r.run, r.window, rep.beats, rep.fired_before + r.offset, list(r.session_paths),
+                         lambda p: (lambda b, before: refusals.counts(r.stop_kind, p, b, before)))   # --live
             if each_second is not None:
                 each_second()
             clock.sleep(1.0)
@@ -1276,6 +1279,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, window: float = WINDOWS["aw
                 recover(c, r, clock)
             if early is not None:
                 early.next_repeat()
+            live.next_repeat()
             r.repeats.append(time_one(c, r, clock, say=say, early=early))
         firing_moments(c, r, clock, wait=trail_wait)
         if model:

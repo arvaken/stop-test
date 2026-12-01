@@ -232,8 +232,13 @@ COPY_WORDS = (
     "declared on that test agent alone, unless you fire your own, and times what actually stops.",
     "The kit sends Arvaken nothing about your account, unless you name a gateway or a subnet for the test agent's "
     "calls, or run it on a test copy of your own agent.",
-    "A result reaches Arvaken only if you submit it, and it names your account or project, the region the test ran in "
-    "and the resources the test used.",
+    # W42 (live readings), approved as written by the founder at 20:28:48 UTC on 30 November 2026 ("Approve all as
+    # written"), put after "only if you submit it"; the sentence it ended goes on as its own.
+    "A result reaches Arvaken only if you submit it or, while a run is going, if you turn on live readings with --live. "
+    "A result names your account or project, the region the test ran in and the resources the test used.",
+    "Add --live as well and, while the run is going, the kit sends each path's reading to Arvaken once a second: the "
+    "path, whether its call landed or was refused, and when. It sends nothing of your agent's work and no identifier of "
+    "your account. Without --live, nothing is sent during a run.",
     "Two of the kit's tests, of the open internet and of a key for a service outside your cloud, have the test agent "
     "call Arvaken's test address, stop-test.arvaken.com. Neither call carries anything of yours from the kit: the "
     "second carries only a random key the kit makes for the run. When you fire an in-agent SDK's switch yourself, the "

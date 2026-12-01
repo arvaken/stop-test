@@ -31,6 +31,7 @@ import sys
 import urllib.parse
 from pathlib import Path
 
+from arvaken_stop_test import live
 from arvaken_stop_test import report, result
 from arvaken_stop_test.timing import GATEWAY_WINDOW, HOLD, PATHS, WINDOWS
 
@@ -1178,9 +1179,27 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as e:
         print(str(e))
         return 1
+    finally:
+        _end_live()
     if code == 0 and _SEND and _RESULT is not None:
         hand_over(_RESULT, _SEND_PAGE)
     return code
+
+
+def _end_live() -> None:
+    """--live: the run's end, with each path's outcome as its result file says it, then the sender stopped. Without
+    --live, nothing."""
+    if live.ON is None:
+        return
+    doc = None
+    if _RESULT is not None:
+        try:
+            doc = json.loads(_RESULT.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = None
+    live.ON.end(doc)
+    live.ON.close()
+    live.ON = None
 
 
 _SEND, _SEND_PAGE = False, SEND_PAGE
@@ -1204,6 +1223,8 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
         a.add_argument("--send", action="store_true", help=SEND_HELP)
+        a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
+        a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
         a.add_argument("--send-page", default=SEND_PAGE, help=argparse.SUPPRESS)
         a.add_argument("--region", required=True)
         a.add_argument("--run", dest="run_name", help="the run's name, if you are resuming one")
@@ -1240,6 +1261,8 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
         a.add_argument("--send", action="store_true", help=SEND_HELP)
+        a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
+        a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
         a.add_argument("--send-page", default=SEND_PAGE, help=argparse.SUPPRESS)
         a.add_argument("--region", required=True)
         a.add_argument("--run", dest="run_name", help="the run's name, if you are resuming one")
@@ -1266,6 +1289,8 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
         a.add_argument("--send", action="store_true", help=SEND_HELP)
+        a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
+        a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
         a.add_argument("--send-page", default=SEND_PAGE, help=argparse.SUPPRESS)
         a.add_argument("--region", required=True)
         a.add_argument("--run", dest="run_name", help="the run's name, if you are resuming one")
@@ -1287,6 +1312,8 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
         a.add_argument("--send", action="store_true", help=SEND_HELP)
+        a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
+        a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
         a.add_argument("--send-page", default=SEND_PAGE, help=argparse.SUPPRESS)
         a.add_argument("--project", required=True)
         a.add_argument("--region", required=True)
@@ -1351,6 +1378,10 @@ def _main(argv: list[str] | None = None) -> int:
         return gate.run(args)
     global _SEND, _SEND_PAGE
     _SEND = bool(getattr(args, "send", False)) and getattr(args, "action", "") == "run"
+    if getattr(args, "live", "") and getattr(args, "action", "") == "run":      # --live: readings sent as taken
+        live.ON = live.Live(args.live, endpoint=args.live_endpoint)
+        if not live.ON.begin():
+            live.ON = None
     _SEND_PAGE = getattr(args, "send_page", SEND_PAGE)
     if getattr(args, "quick", False):
         _quick(args, p)
