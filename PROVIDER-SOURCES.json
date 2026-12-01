@@ -601,6 +601,14 @@
    "sentence": "For version 2017-07-29 and later, failed API operations also return the Azure Storage error code string in a response header.",
    "about": "Azure Storage's error code string, returned in a response header by failed operations from version 2017-07-29",
    "read": "2026-12-01"
+  },
+  "azure-container-apps-outbound-ip-changes": {
+   "cloud": "azure",
+   "url": "https://learn.microsoft.com/en-us/azure/container-apps/networking",
+   "page": "Networking in an Azure Container Apps environment",
+   "sentence": "Outbound IPs might change over time.",
+   "about": "a Container Apps environment's outbound public IP, the from IP for its outbound connections that leave the virtual network",
+   "read": "2026-12-01"
   }
  },
  "owed": {

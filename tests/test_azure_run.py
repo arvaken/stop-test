@@ -297,7 +297,7 @@ def test_the_agent_code_is_the_standard_library_alone_and_small():
     assert imports <= {"hmac", "json", "os", "time", "urllib", "http"}
 
 
-# -- the refusals (proposed to the founder, 1 December 2026) ------------------------------------------------------------
+# -- the refusals (the founder's "approve all", 13:25:37 UTC on 1 December 2026) ------------------------------------------------------------
 
 def failed(error, **kw):
     from arvaken_stop_test.timing import Beat

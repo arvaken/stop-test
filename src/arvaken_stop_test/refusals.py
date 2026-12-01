@@ -42,7 +42,7 @@ the second role, as on Lambda; new calls to the agent call AgentCore itself, whi
   SessionEnded). With a model, the session's call to it is one of its paths, and counts the same way, from the
   confirmation alone: no answer from Bedrock counts there, its throttles and its AccessDeniedException among them.
 
-**On Azure** (H.4; proposed to the founder on 1 December 2026, and not released until he rules). The agent's paths
+**On Azure** (H.4; the founder's "approve all", 13:25:37 UTC on 1 December 2026, H4-KIT-AZURE-FOR-APPROVAL.md section 1). The agent's paths
 call Azure Storage's Blob service, which gives its error code in a header on every failed call [source:
 azure-storage-error-code-header-version, azure-storage-error-code-header].
 - Removing its identity's role assignments: on its own calls alone, a 403 whose code is AuthorizationPermissionMismatch,

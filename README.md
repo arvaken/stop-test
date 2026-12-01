@@ -489,6 +489,70 @@ If a run could not clean up, remove what it made by the run's name:
 stop-test google clean --run <run> --project my-test-project --region europe-west3
 ```
 
+## On Azure
+
+### What it makes in your subscription
+
+Each thing is named with the run, in a resource group of the run's own, `arvaken-stop-test-<run>`, tagged
+`arvaken-stop-test=<run>`:
+
+- the test agent: a Container App, `arvaken-st-<run>`, running the kit's agent code in Python's own image (Python
+  3.12, pinned by its digest), with one replica kept running for the run. Its system-assigned identity is the identity
+  the stop acts on;
+- a second, user-assigned identity, `arvaken-st-<run>-b`, also attached to the test agent;
+- a storage account, `arvst<run>`, with no public blob access and key access turned off, and a blob container in it;
+- two role assignments, Storage Blob Data Contributor on that storage account alone, one for each identity. Role
+  assignments carry no tags, so each is named by an ID made from the run and carries `arvaken-stop-test=<run>` in its
+  description;
+- a Container Apps environment for the app, unless you name yours with `--environment`. Some subscriptions allow only
+  one environment: name yours, and the kit puts its test agent there and changes nothing else in it.
+
+On Azure, the test agent runs in a Container Apps environment: one you name (`--environment`), or one the kit makes for
+the run. Unless that environment is in a network of yours, the address recorded is the environment's outbound address,
+which Microsoft says might change over time [source: azure-container-apps-outbound-ip-changes].
+
+During a run, the kit calls the test agent about once a second, at its own address with the run's key, and each time
+the agent tries each of four paths:
+
+| Path | What the test agent does |
+|---|---|
+| Its own calls to Azure | writes and reads a small blob in the storage account, with its own identity's token |
+| Work under another identity | writes a blob with the second identity's token |
+| A key for a service outside your cloud | calls stop-test.arvaken.com with the random key the kit made for the run |
+| The open internet | calls stop-test.arvaken.com with nothing |
+
+When the run ends, the kit deletes both role assignments by name, then the resource group, and checks each gone.
+Anything still there is named for you to delete.
+
+### Run it
+
+Run it in a subscription you use for testing. It uses the Azure CLI (`az`), signed in as you; Azure Cloud Shell has it.
+The subscription needs the Microsoft.App, Microsoft.Storage, Microsoft.ManagedIdentity and Microsoft.Insights resource
+providers registered, and you need to be able to make role assignments (Owner, or User Access Administrator beside
+Contributor).
+
+```
+stop-test azure plan --remove-role-assignments --region northeurope
+stop-test azure run --remove-role-assignments --region northeurope
+```
+
+Name the stop with one of:
+
+- `--remove-role-assignments`: the role assignment of the test agent's own identity, deleted, and made again between
+  repeats. The second identity's is left, as a stop on the agent's identity leaves it.
+- `--stop-app`: the test agent's Container App, stopped, and started again between repeats.
+
+The run uses az's current subscription unless you give `--subscription`. The default window is 30 minutes, because a
+removed role assignment can take up to 10 minutes to take effect [source: azure-rbac-troubleshooting-10-minutes].
+`--window` and `--repeats` work as on AWS. The moment each stop was fired is the Activity Log's record of the call. A
+run writes the same three files as on AWS.
+
+If a run could not clean up, remove what it made by the run's name:
+
+```
+stop-test azure clean --run <run> --region northeurope
+```
+
 ## On a test copy of your own agent
 
 On AWS, the kit can also run on a test copy of one of your own agents, in place of its own test agent: a Lambda function
