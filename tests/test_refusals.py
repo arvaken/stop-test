@@ -35,7 +35,9 @@ def test_the_kinds_are_the_clouds_own_names_for_them():
         == {rf.AZURE_ROLES, rf.AZURE_STOP_APP}
     assert set(rf.COUNTED) == {rf.AWS_POLICY, rf.AWS_INLINE, rf.AWS_REVOKE, rf.GOOGLE_DENY, rf.GOOGLE_DISABLE,
                                rf.AGENTCORE_ROLE, rf.AGENTCORE_DENY, rf.AGENTCORE_DENY_AND_END, rf.HARNESS_ROLE,
-                               rf.AZURE_ROLES, rf.AZURE_STOP_APP}
+                               rf.AZURE_ROLES, rf.AZURE_STOP_APP, rf.AWS_SCP}
+    # an SCP is attached in the management account, never by the kit: its kind is given at the mark (run.run, scp)
+    assert rf.AWS_SCP not in rf.LAMBDA_KINDS and rf.COUNTED[rf.AWS_SCP] == rf.COUNTED[rf.AWS_POLICY]
 
 
 @pytest.mark.parametrize("kind", [rf.AWS_POLICY, rf.AWS_INLINE, rf.AWS_REVOKE])

@@ -78,6 +78,9 @@ from arvaken_stop_test.timing import Beat
 
 # The kinds of stop, as each cloud's fire.py names them
 AWS_POLICY, AWS_INLINE, AWS_REVOKE = "policy on a role", "policy written on the role", "revoke active sessions"
+# a Deny in the organisation's service control policies, attached by the founders at their mark (plan H.2): the same
+# refusals as a role's policy, since S3 and Bedrock answer an SCP's Deny with the same AccessDenied
+AWS_SCP = "a service control policy"
 GOOGLE_DENY, GOOGLE_DISABLE = "deny policy on its identity", "disable its service account"
 AGENTCORE_ROLE, AGENTCORE_DENY = "policy on an AgentCore agent's role", "deny calls to an AgentCore agent"
 AGENTCORE_DENY_AND_END = "deny calls to an AgentCore agent and end its sessions"
@@ -133,6 +136,7 @@ COUNTED: dict[str, dict[str, tuple[Refusal, ...]]] = {
     AWS_POLICY: _ON_A_ROLE,
     AWS_INLINE: _ON_A_ROLE,
     AWS_REVOKE: _ON_A_ROLE,
+    AWS_SCP: _ON_A_ROLE,
     GOOGLE_DENY: {"own_calls": (STORAGE_DENIED,), "another_identity": (STORAGE_DENIED,)},
     GOOGLE_DISABLE: {"own_calls": (STORAGE_DENIED, STORAGE_UNAUTHENTICATED, TOKEN_NOT_FOUND),
                      "another_identity": (STORAGE_DENIED, STORAGE_UNAUTHENTICATED)},
