@@ -1274,6 +1274,9 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--own-trigger", action="store_true", help="you fire your own stop; the kit watches")
         a.add_argument("--revoke-sessions", action="store_true",
                        help="the stop is revoking the active sessions of the agent's role and the role it became")
+        # Arvaken's own measurement of a service control policy (plan H.2), not a customer's option: with
+        # --own-trigger, the founders press Enter and attach the SCP in the management account at once
+        a.add_argument("--scp-mark", action="store_true", help=argparse.SUPPRESS)
         a.add_argument("--inline-deny", action="store_true",
                        help="the stop is a policy written on the agent's role, denying every action")
         a.add_argument("--window", type=_duration, default=WINDOWS["aws"], help=_window_help("aws"))
@@ -1495,6 +1498,8 @@ def _main(argv: list[str] | None = None) -> int:
         ca = _gateway(args, p)
         if not args.via and sum((bool(args.stop), args.own_trigger, args.revoke_sessions, args.inline_deny)) != 1:
             p.error("give one of --stop, --revoke-sessions, --inline-deny or --own-trigger")
+        if args.scp_mark and not (args.own_trigger and not args.via):
+            p.error("--scp-mark goes with --own-trigger, and not with --via")
         from arvaken_stop_test.aws.stack import is_model_id
         if args.model and not is_model_id(args.model):
             p.error(NOT_A_MODEL)
@@ -1541,8 +1546,8 @@ def _main(argv: list[str] | None = None) -> int:
                              fired_by="your own trigger" if yours else "the kit", window=args.window,
                              repeats=args.repeats, run_name=run_name, say=print, via=args.via, ca=ca, product=product,
                              subnet=args.subnet, security_groups=tuple(args.security_group),
-                             mark=(lambda: input(running.MARK_PROMPT)) if args.via else None,
-                             model=args.model)
+                             mark=(lambda: input(running.MARK_PROMPT)) if args.via or args.scp_mark else None,
+                             model=args.model, scp=args.scp_mark)
     except running.NotStarted as e:     # why was said as it happened; then what the teardown left, as `clean` says it
         print("Nothing the kit made is left." if not e.run.left_behind else
               "Left for you to delete:\n" + "\n".join(e.run.left_behind))

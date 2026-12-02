@@ -617,6 +617,31 @@ def test_your_own_trigger_that_revokes_sessions_is_counted_as_revoking_them_by_i
     assert r.trigger_kind == "revoke active sessions" and doc["stop"]["kind"] == "revoke active sessions"
 
 
+def test_a_service_control_policy_at_the_founders_mark_is_timed_from_the_mark_and_counted_as_a_roles_refusals():
+    """Plan H.2: an SCP is attached in the management account, so this account's trail never names it. The kit takes
+    its kind as given and times each path from the mark, as through a gateway."""
+    clock = Clock()
+    aws = FakeAWS(clock)
+
+    marked = []
+
+    def the_mark():                          # the founder presses Enter, then attaches the SCP 3 seconds later
+        marked.append(clock.now())
+        clock.hooks.append(lambda t: aws.attached.setdefault(STOP, t) if t >= marked[0] + 3 else None)
+    r, doc = a_run(aws, clock, fired_by="your own trigger", mark=the_mark, scp=True, trail_wait=60.0)
+    assert result.check(doc) == doc
+    assert not aws.attach_calls
+    assert doc["stop"]["kind"] == "a service control policy" and r.trigger_kind == r.counted_kind == r.stop_kind
+    own = running.results(r)[0][1]["own_calls"]
+    assert own.outcome == "stopped" and own.fired_source == running.FROM_THE_MARK
+    assert own.fired_at == pytest.approx(marked[0] + r.offset)
+    assert r.trigger_record is None                         # never looked for in this account's trail
+    with pytest.raises(ValueError, match="service control policy"):
+        a_run(FakeAWS(Clock()), Clock(), fired_by="your own trigger", scp=True)          # no mark
+    with pytest.raises(ValueError, match="service control policy"):
+        a_run(FakeAWS(Clock()), Clock(), mark=lambda: None, scp=True)                   # the kit fires
+
+
 def test_your_own_trigger_that_cloudtrail_shows_no_kind_of_counts_nothing_as_stopped_and_says_so():
     """The founder's ruling of 29 October 2026, item 5: "If no kind can be identified, nothing counts as stopped and the
     result says so." Here the trigger changed the role, but CloudTrail records no call that makes a kind the kit

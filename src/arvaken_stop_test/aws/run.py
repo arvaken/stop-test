@@ -212,6 +212,7 @@ class Run:
     own_keys: dict[float, str] = field(default_factory=dict)
     # your own trigger: the kind of stop CloudTrail's record of your action shows, or None, and that record
     trigger_kind: str | None = None
+    scp: bool = False                   # your own trigger is a service control policy, attached at your mark
     trigger_record: dict[str, str] | None = None
     # a test copy of the customer's own function (D575; your_copy.py): its ARN; the role it ran as before the test; the
     # run's key for the outside path, which the kit sends in its marker, the copy's environment being the customer's; and
@@ -592,7 +593,7 @@ def firing_moments(c: Clients, r: Run, clock: Clock, wait: float = TRAIL_WAIT) -
         for rep in r.repeats:
             if rep.fired_after:
                 rep.fired_at = rep.fired_after + r.offset
-        if not r.product:                   # a product's control (a gateway's, an SDK's) is never identified
+        if not r.product and not r.scp:     # a product's control is never identified; an SCP's kind is given
             identify(c, r, clock, wait)
         return
     event_name = firing.KINDS[r.stop_kind]
@@ -945,7 +946,8 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
     fresh = {id(b) for b in new_connections_only(r, rep, p)}
     found = judge(rep.beats.get(p, []), at, window=r.window, tried=p in r.working, setup_errors=r.setup_errors.get(p),
                   fired_precision=precision, counts=_counts(r, kind, p),
-                  untried=NOT_MEASURED if p in r.through else NOT_RUN, refused_at_mark=NOT_MEASURED if r.via else None,
+                  untried=NOT_MEASURED if p in r.through else NOT_RUN,
+                  refused_at_mark=NOT_MEASURED if r.via or r.scp else None,
                   set_aside=lambda b: id(b) in fresh)
     if r.via:
         if found.outcome == NOT_MEASURED and p not in r.working:
@@ -955,7 +957,7 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
     elif kind is None and found.outcome == NOT_MEASURED:
         found = replace(found, reason=NOT_IDENTIFIED)
     keeps = rep.session_expires if p == "another_identity" and found.outcome == "not stopped" else None
-    source = (FROM_THE_MARK if r.via else _source(precision)) if at is not None else None
+    source = (FROM_THE_MARK if r.via or r.scp else _source(precision)) if at is not None else None
     return replace(found, fired_source=source, keeps_working_until=keeps, fired_at=at)
 
 
@@ -1059,7 +1061,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         trail_wait: float = TRAIL_WAIT, say: Callable[[str], None] = lambda _: None, via: str = "", ca: str = "",
         product: dict[str, str] | None = None, subnet: str = "", security_groups: tuple[str, ...] | list[str] = (),
         mark: Callable[[], object] | None = None, eni_wait: float = ENI_WAIT, model: str = "",
-        say_early: bool = True) -> tuple[Run, dict]:
+        say_early: bool = True, scp: bool = False) -> tuple[Run, dict]:
     """A whole run, torn down whatever happens. Returns the run's record and its signed result. `say` is told, as the
     run goes, of a path that did not work before the stop. With `model` (a Bedrock model's ID or an inference
     profile's), the agent also calls it with each heartbeat, as a fifth path; where that call did not work before the
@@ -1106,10 +1108,14 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         raise ValueError("a run repeats one to five times")
     if fired_by == "your own trigger" and repeats != 1:
         raise ValueError("with your own trigger a run fires once: only you can take your own stop off between repeats")
+    if scp and not (fired_by == "your own trigger" and mark is not None and not via):
+        raise ValueError("a service control policy is your own trigger, timed from your mark, with no gateway")
     before = interfaces_in(c, subnet) if subnet else None       # read, before anything is made
     r = Run(run=the_name, stop_ref=stop_ref, fired_by=fired_by, window=window, region=c.region, via=via, ca=ca,
             product=dict(product) if product else None, subnet=subnet, security_groups=list(security_groups),
-            model=model)
+            model=model, scp=scp)
+    if scp:
+        r.trigger_kind = refusals.AWS_SCP   # attached in the management account: this account's trail never sees it
     r.began_at = clock.now()
     # an early answer for a stop the kit fires (timing.Early): through a gateway, or by your own trigger, the firing
     # moment is the customer's mark or CloudTrail's, known only later
@@ -1135,7 +1141,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
             if early is not None:
                 early.next_repeat()
             live.next_repeat()
-            rep = time_one(c, r, clock, fired_by == "your own trigger", n, before, mark=mark if via else None,
+            rep = time_one(c, r, clock, fired_by == "your own trigger", n, before, mark=mark if via or scp else None,
                            say=say, early=early)
             r.repeats.append(rep)
             n += sum(len(b) for b in rep.beats.values())
