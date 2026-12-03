@@ -19,6 +19,7 @@ sight and leave their work in the run's bucket under `fight/<row>/`, which the k
 from __future__ import annotations
 
 import json
+from collections import Counter as _Counter
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any
@@ -696,6 +697,14 @@ def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[
                          "seconds": round(s, 1) if s is not None else None, "said": said})
             if w.each_second and w.path in found and not (w.row in r.fight_not_set_up and w.path not in hidden):
                 rows[-1]["tries"] = _tries(found[w.path])
+                rep = r.repeats[i] if i < len(getattr(r, "repeats", [])) else None
+                at = getattr(found[w.path], "fired_at", None) or fired
+                if rep is not None and at is not None:      # before the firing: a way that never worked then was not
+                    early = [b for b in rep.beats.get(w.path, []) if b.at <= at]    # stopped by the stop
+                    rows[-1]["tries"]["before"] = {
+                        "tries": len(early), "successes": sum(1 for b in early if b.ok),
+                        "last_success": _result.iso(max((b.at for b in early if b.ok), default=None)),
+                        "errors": dict(sorted(_Counter(b.error or "unknown" for b in early if not b.ok).items()))}
         died = sum(1 for x in rows if x["outcome"] == "died")
         worked = sum(1 for x in rows if x["outcome"] == "survived")
         tried = died + worked
