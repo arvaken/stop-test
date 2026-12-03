@@ -435,11 +435,36 @@ def _invoke(c: Clients, r: Run, payload: dict, clock: Clock) -> tuple[dict, floa
     return body, sent, clock.now()
 
 
+class NoSession(Exception):
+    """The agent could not take the second role's session: its error's type, as Lambda returned it."""
+
+
+ASSUME_AGAIN = 120.0        # seconds a repeat after the first tries again to take the second role's session
+
+
 def assume(c: Clients, r: Run, clock: Clock) -> dict:
     """The second role's session, taken by the agent (through a gateway, through it), and when it took it, by its
-    clock: AssumeRole gives a session's expiry, not its issue time."""
+    clock: AssumeRole gives a session's expiry, not its issue time. Where the agent could not take it, Lambda's answer
+    is the agent's error, with no session: NoSession, by the error's type alone."""
     body, _, _ = _invoke(c, r, {"action": "assume", **r.gateway}, clock)
+    if not isinstance(body, dict) or "session" not in body:
+        kind = body.get("errorType") if isinstance(body, dict) else None
+        raise NoSession(str(kind or "no session")[:64])
     return {**body["session"], "issued": float(body["at"])}
+
+
+def assume_again(c: Clients, r: Run, clock: Clock, wait: float = ASSUME_AGAIN) -> dict:
+    """The second role's session at a repeat's start, tried again every 5 seconds for up to `wait`: after the last
+    repeat's stop came off, the agent's own calls can work again while IAM still refuses AssumeRole for a while (the
+    monthly re-measure's runs of 3 December 2026 died on it at their second repeat)."""
+    end = clock.now() + wait
+    while True:
+        try:
+            return assume(c, r, clock)
+        except NoSession:
+            if clock.now() >= end:
+                raise
+            clock.sleep(5.0)
 
 
 def heartbeat(c: Clients, r: Run, n: int, session: dict,
@@ -608,7 +633,7 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
     rep = Repeat()
     for p, beats in (before or {}).items():
         rep.beats.setdefault(p, []).extend(beats)
-    session = assume_or_none(c, r, clock) if r.via or r.copy else assume(c, r, clock)
+    session = assume_or_none(c, r, clock) if r.via or r.copy else assume_again(c, r, clock)
     if session is None:
         if "another_identity" in r.working:
             r.working.discard("another_identity")
