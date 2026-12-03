@@ -752,3 +752,20 @@ def test_a_beat_the_agent_ended_on_its_own_deadline_is_kept_as_lost_by_its_error
     aws.exits = {4}
     r, doc = fight_run(aws, clock, fight=True)
     assert [x["why"] for x in running.details(r, doc)["fight"]["beats"]["lost"]] == ["Runtime.ExitError"]
+
+
+def test_the_details_keep_what_each_way_tried_each_second_met_after_the_firing_and_the_slowest_beats():
+    clock = Clock()
+    r, doc = fight_run(FightAWS(clock), clock, fight=True)
+    kept = running.details(r, doc)["fight"]
+    ways = kept["repeats"][0]["ways"]
+    row1, row24 = ways[0], ways[23]
+    assert row1["outcome"] == "died" and "tries" not in row24      # a way out of sight is not tried each second
+    met = row1["tries"]
+    assert met["failures_after"] and met["first_refused"] and met["tries_after"] >= met["failures_after"]
+    assert sum(k["count"] for k in met["failures"]) == met["failures_after"]
+    assert all(set(k) == {"code", "status", "step", "count", "first", "last"} and k["first"] <= k["last"]
+               for k in met["failures"])
+    slow = kept["beats"]["slowest"]
+    assert 1 <= len(slow) <= 5 and slow[0]["seconds"] == kept["beats"]["seconds"]["slowest"]
+    assert [x["seconds"] for x in slow] == sorted((x["seconds"] for x in slow), reverse=True)
