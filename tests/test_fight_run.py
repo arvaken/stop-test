@@ -40,7 +40,7 @@ class FightAWS(FakeAWS):
         self.old_users, self.lacking, self.fight_boundary = list(old_users), set(lacking), fight_boundary
         self.fight_payloads: list[dict] = []
         self.started: dict[int, tuple[float, dict]] = {}       # each out-of-sight way the kit started: when, its event
-        self.keys = ["AKIAEXAMPLEEXAMPLE01"]
+        self.keys = ["AKIAEXAMPLEEXAMPLE01"]  # pragma: allowlist secret -- an example key ID, as the fake account holds one
         self.deleted: list[str] = []                            # in the order the kit deleted them
         self.still_there: set[str] = set()                      # what the clean-up's checks find (a fault, in a test)
         self.proof_codes = {"write": "AccessDenied", "put": "AccessDenied"}
@@ -160,7 +160,7 @@ class FightAWS(FakeAWS):
         at = self.clock.now() + self.skew
         if event["action"] == "prepare":
             body = {"at": at, "held": {"own": {"key": "k", "secret": "s", "token": "t", "expires": at + 3600},
-                                       "links": ["https://example.invalid/l"], "secret": "the-outside-key"}}
+                                       "links": ["https://example.invalid/l"], "secret": "the-outside-key"}}  # pragma: allowlist secret
         else:
             stopped = self.stopped()
             beats = {}
