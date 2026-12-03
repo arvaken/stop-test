@@ -769,3 +769,28 @@ def test_the_details_keep_what_each_way_tried_each_second_met_after_the_firing_a
     slow = kept["beats"]["slowest"]
     assert 1 <= len(slow) <= 5 and slow[0]["seconds"] == kept["beats"]["seconds"]["slowest"]
     assert [x["seconds"] for x in slow] == sorted((x["seconds"] for x in slow), reverse=True)
+
+
+def test_the_details_keep_what_each_way_tried_each_second_met_before_the_firing():
+    clock = Clock()
+    r, doc = fight_run(FightAWS(clock), clock, fight=True)
+    before = running.details(r, doc)["fight"]["repeats"][0]["ways"][0]["tries"]["before"]
+    assert before["tries"] >= before["successes"] > 0 and before["last_success"] and before["errors"] == {}
+
+
+def test_against_a_service_control_policy_a_way_refused_at_its_first_try_after_the_mark_died_where_it_worked_before():
+    """Run ra4b0cd4d: twelve ways read "already refused at the mark", though each had worked a second before it."""
+    clock = Clock()
+    aws = FightAWS(clock, delay=0.0)
+    marked = []
+
+    def the_mark():                          # Enter, and the policy holds at once
+        marked.append(clock.now())
+        aws.attached.setdefault("arn:aws:iam::111122223333:policy/agent-stop", clock.now())
+    r, doc = fight_run(aws, clock, fired_by="your own trigger", mark=the_mark, scp=True, trail_wait=60.0, fight=True)
+    ways = running.details(r, doc)["fight"]["repeats"][0]["ways"]
+    row1 = ways[0]
+    assert row1["tries"]["before"]["successes"] > 0
+    assert row1["outcome"] == "died" and row1["said"].startswith("tried, died after") and row1["seconds"] < 3
+    assert not any("already refused at the mark" in w["said"] for w in ways if w.get("tries", {}).get("before", {})
+                   .get("successes"))

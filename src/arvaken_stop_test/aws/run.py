@@ -1149,11 +1149,19 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
     kind = r.counted_kind
     fresh = {id(b) for b in new_connections_only(r, rep, p)}
     lacks = rep.no_session if p == "another_identity" else None     # no session this repeat: the path is not run in it
+    at_mark = NOT_MEASURED if r.via or r.scp else None
+    if at_mark and p.startswith("fight_") and at is not None:
+        # a way of the fight whose last try before the mark worked was not "already refused at the mark": a service
+        # control policy reached STS, Secrets Manager, Lambda and KMS within 3 seconds of it (run ra4b0cd4d, by
+        # CloudTrail), before the way's first try after. It is judged as any path is: died, by its first refusal
+        early = [b for b in rep.beats.get(p, []) if b.at <= at]
+        if early and max(early, key=lambda b: b.at).ok:
+            at_mark = None
     found = judge(rep.beats.get(p, []), at, window=r.window, tried=p in r.working and not lacks,
                   setup_errors={f"NoSession ({lacks})": 1} if lacks else r.setup_errors.get(p),
                   fired_precision=precision, counts=_counts(r, kind, p),
                   untried=NOT_MEASURED if p in r.through else NOT_RUN,
-                  refused_at_mark=NOT_MEASURED if r.via or r.scp else None,
+                  refused_at_mark=at_mark,
                   set_aside=lambda b: id(b) in fresh)
     if r.via:
         if found.outcome == NOT_MEASURED and p not in r.working:
