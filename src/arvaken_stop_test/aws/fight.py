@@ -483,10 +483,25 @@ def out_of_sight(r: Any, rep: Any, hold: float) -> dict[str, dict[str, Any]]:
         elif after:
             out[path] = {"outcome": "survived", "lasted": round(max(after) - fired, 1), "writes_after": len(after),
                          "whole_watch": max(after) >= ends - 60}
+        elif throttled := _throttled(r, fired - LEAD - 5.0, ends):
+            # nothing landed, but Lambda was turning the run's functions away for the account's concurrency: the work
+            # may have been held back by Lambda, not refused by the stop (run raa4e124b's helper), so it is not died
+            out[path] = {"outcome": "not measured", "reason": THROTTLED.format(n=throttled)}
         else:
             last = max(meanwhile or before, default=None)
             out[path] = {"outcome": "died", "last": round(last - fired, 1) if last is not None else None}
     return out
+
+
+THROTTLE = "TooManyRequestsException"
+# CUSTOMER TEXT, new with Build A: goes to the founder with the run's page before any release says it
+THROTTLED = ("nothing landed, but Lambda turned away {n} of the run's heartbeats for your account's limit on functions "
+             "running at once, so it may have held this work back too")
+
+
+def _throttled(r: Any, start: float, ends: float) -> int:
+    """How many heartbeats Lambda turned away for the account's concurrency between two moments on the agent's clock."""
+    return sum(1 for sent, code in r.lost if code == THROTTLE and start <= sent + r.offset <= ends)
 
 
 def took_hold(rep: Any, fired: float, ends: float) -> float:

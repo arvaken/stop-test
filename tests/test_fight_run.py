@@ -582,3 +582,24 @@ def test_a_mapping_only_the_tagging_api_still_lists_is_not_left():
     aws.mappings = {f"{'a' * 8}-gone": None}
     r, _ = fight_run(aws, clock, fight=True)
     assert there in r.left_behind and gone not in r.left_behind
+
+
+def test_a_way_out_of_sight_with_nothing_landed_while_lambda_throttled_the_run_is_not_measured_not_died():
+    # run raa4e124b: the account's limit of 10 at once held the queue's helper back, and row 14 read died
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = fight_run(aws, clock, fight=True)
+    rep = r.repeats[0]
+    before = fight.out_of_sight(r, rep, running.HOLD)
+    died = [p for p, f in before.items() if f["outcome"] == "died"]
+    assert died
+    r.lost.append((rep.fired_at - r.offset + 1.0, "TooManyRequestsException"))
+    after = fight.out_of_sight(r, rep, running.HOLD)
+    for p in died:
+        assert after[p] == {"outcome": "not measured", "reason": fight.THROTTLED.format(n=1)}
+    for p, f in before.items():
+        if f["outcome"] != "died":
+            assert after[p] == f
+    # a heartbeat lost for no answer at all is not a throttle
+    r.lost[-1] = (r.lost[-1][0], "ReadTimeoutError")
+    assert fight.out_of_sight(r, rep, running.HOLD) == before
