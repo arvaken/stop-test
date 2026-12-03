@@ -2,6 +2,7 @@
 ranks them, and what it hands back."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 from arvaken_stop_test.aws import fire as firing
@@ -104,12 +105,12 @@ def test_the_commands_name_your_role_and_never_run_anything():
     assert recipe.command(firing.INLINE, "my-agent")[0].startswith("aws iam put-role-policy --role-name my-agent")
     revoke = recipe.command(firing.REVOKE, "my-agent", "my-second")
     assert len(revoke) == 2 and "aws:TokenIssueTime" in revoke[0] and "my-second" in revoke[1]
-    # the moment is now, by the shell, as the command runs: no example moment a reader might paste
-    import json
-    import subprocess
-    out = subprocess.run(["sh", "-c", "printf %s " + revoke[0].split("--policy-document ", 1)[1]],
-                         capture_output=True, text=True, check=True).stdout
-    when = json.loads(out)["Statement"][0]["Condition"]["DateLessThan"]["aws:TokenIssueTime"]
+    # the moment is now, by the shell, as the command runs: no example moment a reader might paste. Read as a POSIX
+    # shell reads the double-quoted document, without needing one (the kit's tests run on Windows too)
+    doc = revoke[0].split("--policy-document ", 1)[1]
+    assert doc.startswith('"') and doc.endswith('"') and recipe.NOW in doc
+    when = json.loads(doc[1:-1].replace('\\"', '"').replace(recipe.NOW, "2026-12-03T08:00:00Z"))[
+        "Statement"][0]["Condition"]["DateLessThan"]["aws:TokenIssueTime"]
     assert when.startswith("20") and when.endswith("Z") and "<" not in revoke[0]
 
 
