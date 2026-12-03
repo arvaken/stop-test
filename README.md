@@ -203,6 +203,24 @@ by the run's name, adding `--stop <ARN>` if the run attached a policy of yours:
 stop-test aws clean --run <run> --region eu-central-1
 ```
 
+### Find the fastest full stop (`aws recipe`)
+
+You may have several stops for one agent: a deny policy on its role, revoking its sessions, a policy written on the
+role. `aws recipe` tries each on the kit's test agent alone, then together in the combinations worth trying, and ranks
+them by the time until every path a stop can reach has gone quiet. It hands back the commands, in order, with the time
+measured over three runs and each run's result behind it:
+
+```
+stop-test aws recipe --region <region> --stop arn:aws:iam::<your account>:policy/<your stop> --stop revoke \
+    --stop inline --current arn:aws:iam::<your account>:policy/<your stop> --role <your agent's role>
+```
+
+Each try is a whole run on a stack of its own, like `aws run`, and writes its own result, page and details. In a
+combination every path is timed from the first stop fired, so a combined time errs slower, never faster. A path no stop
+reaches (a key for an outside service, the open internet) is named, with what to do about it, and left out of "every
+path". The kit fires each stop only on its own test agent's roles and takes it off at the end; it never runs the
+recipe's commands. You run them yourself. It needs no permissions beyond `aws run`'s.
+
 ### Fight the stop (`--fight`)
 
 With `--fight`, a second function of the kit's, the fighting stand-in, runs beside the test agent as the agent's own

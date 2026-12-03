@@ -304,6 +304,93 @@ def calls_for(window: float, repeats: int) -> int:
     return int(WARM_UP + repeats * (window + HOLD) + (repeats - 1) * RECOVERY)
 
 
+# CUSTOMER TEXT, new with Build B (BUILD-B-DESIGN.md): goes to the founder with the first real recipe
+RECIPE_HELP = {
+    "command": "find the fastest full stop: try your stops on the kit's test agent, alone and together",
+    "stop": ("a stop to try, once for each: a managed policy's ARN, 'revoke' (revoke active sessions) or 'inline' (a "
+             "policy written on the role, denying every action)"),
+    "current": "your current runbook's stops, in order, comma-separated, to time beside the recipe",
+    "role": "your agent's role, to fill into the recipe's commands (the kit never runs them)",
+    "second_role": "the role your agent becomes, to fill into the commands that revoke its sessions",
+}
+RECIPE_PLAN = ("The kit will try {k} stops on its own test agent: each alone, then up to {most} combinations, then the "
+               "fastest {again} more times, {current}one run of about {minutes} minutes each, each on a stack of its "
+               "own that it deletes. That is up to {runs} runs, about {hours} hours. It fires each stop only on its "
+               "own test agent's roles and takes it off at the end. You run the recipe's commands yourself.")
+
+
+def _a_stop(word: str) -> str:
+    from arvaken_stop_test.aws import fire
+    return {"revoke": fire.REVOKE, "inline": fire.INLINE}.get(word.strip(), word.strip())
+
+
+def _recipe(args, p) -> int:
+    from arvaken_stop_test.aws import fire
+    from arvaken_stop_test.aws import recipe
+    from arvaken_stop_test.aws import run as running
+    from arvaken_stop_test.aws.boto import clients_for
+    stops = [_a_stop(s) for s in args.stop]
+    current = [_a_stop(s) for s in args.current.split(",") if s.strip()]
+    if not stops or len(set(stops)) != len(stops):
+        p.error("give each stop to try once, with --stop")
+    for s in (*stops, *current):
+        reason = fire.why_not(s)
+        if reason:
+            p.error(reason)
+    if len(set(current)) != len(current):
+        p.error("--current names each stop once")
+    most = min(recipe.MOST_TRIED, max(0, 2 ** len(stops) - len(stops) - 1))
+    runs = len(stops) + most + recipe.SEALED_RUNS - 1 + (1 if current else 0)
+    minutes = round((args.window + HOLD) / 60 + 5)
+    print(RECIPE_PLAN.format(k=len(stops), most=most, again=recipe.SEALED_RUNS - 1,
+                             current="and your current runbook once, " if current else "", minutes=minutes,
+                             runs=runs, hours=f"{runs * minutes / 60:.1f}"))
+    if input("Type recipe to go on: ").strip() != "recipe":
+        print("Nothing was made.")
+        return 1
+    c = clients_for(args.region)
+
+    def trial(combo: tuple[str, ...]) -> tuple[str, dict, str]:
+        try:
+            r, doc = running.run(c, combo[0], also=combo[1:], endpoint=args.endpoint, window=args.window, say=print)
+        except running.NotStarted as e:     # said as it happened; the trial silenced nothing it can show
+            return e.run.run, {}, ""
+        _write_run(r, doc, r.run)
+        ((_, found),) = running.results(r)
+        return r.run, recipe.silenced(found), result.reference(doc)
+
+    rec = recipe.find(stops, trial, current=current, say=print)
+    said = recipe.summary(rec, role=args.role, second_role=args.second_role)
+    out = Path(f"stop-test-recipe-{rec.singles[0].run}.json")
+    write(out, recipe.dumps(said))
+    print(said["said"])
+    for line in said["commands"]:
+        print("  " + line)
+    for u in said["unreached"]:
+        print(u["said"])
+    if "current" in said:
+        print(said["current"])
+    print(f"Wrote {out}, beside each run's result, page and details. Nothing about your account was sent to Arvaken.")
+    return 0
+
+
+def _write_run(r, doc, run_name: str) -> dict:
+    """A run's result, its page and its details, as `aws run` writes them; returns the details."""
+    from arvaken_stop_test.aws import fight
+    from arvaken_stop_test.aws import run as running
+    out = Path(f"stop-test-{run_name}.json")
+    write(out, json.dumps(doc, indent=1, sort_keys=True))
+    details = running.details(r, doc)
+    write(Path(f"stop-test-{run_name}.html"), report.page(doc, [d for _, d in running.results(r)],
+                                                          network=running.network(r) if r.subnet else None,
+                                                          lost=details["heartbeats_lost"]["by_code"],
+                                                          records=running.records(r),
+                                                          fight=fight.page_part(details["fight"]["repeats"],
+                                                                                r.fight_proofs) if r.fight else ""))
+    write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
+    return details
+
+
 def _stop(args) -> str:
     from arvaken_stop_test.aws import fire
     return fire.REVOKE if args.revoke_sessions else fire.INLINE if args.inline_deny else args.stop
@@ -1311,6 +1398,14 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--tool", action="append", choices=(*result.TOOL_KINDS, NO_TOOLS), metavar="KIND",
                        help=COPY_HELP["tool"])
         a.add_argument("--model-kind", choices=result.MODEL_KINDS, metavar="KIND", help=COPY_HELP["model_kind"])
+    rec = aws_sub.add_parser("recipe", help=RECIPE_HELP["command"])
+    rec.add_argument("--stop", action="append", default=[], metavar="STOP", help=RECIPE_HELP["stop"])
+    rec.add_argument("--current", default="", metavar="STOP,STOP", help=RECIPE_HELP["current"])
+    rec.add_argument("--role", default="<your agent's role>", help=RECIPE_HELP["role"])
+    rec.add_argument("--second-role", default="<the role your agent becomes>", help=RECIPE_HELP["second_role"])
+    rec.add_argument("--window", type=_duration, default=WINDOWS["aws"], help=_window_help("aws"))
+    rec.add_argument("--region", required=True)
+    rec.add_argument("--endpoint", default=ENDPOINT, help=argparse.SUPPRESS)
     clean = aws_sub.add_parser("clean", help="remove what an interrupted run left")
     clean.add_argument("--run", dest="run_name", required=True)
     clean.add_argument("--region", required=True)
@@ -1501,6 +1596,8 @@ def _main(argv: list[str] | None = None) -> int:
         return _harness(args, p)
     if args.action in ("plan", "run") and (args.copy or args.sdk):
         return _copy(args, p, agentcore=False)
+    if args.action == "recipe":
+        return _recipe(args, p)
 
     from arvaken_stop_test.aws.stack import new_run
     ca = ""
@@ -1566,15 +1663,7 @@ def _main(argv: list[str] | None = None) -> int:
               "Left for you to delete:\n" + "\n".join(e.run.left_behind))
         return 1
     out = Path(f"stop-test-{run_name}.json")
-    write(out, json.dumps(doc, indent=1, sort_keys=True))
-    details = running.details(r, doc)
-    write(Path(f"stop-test-{run_name}.html"), report.page(doc, [d for _, d in running.results(r)],
-                                                          network=running.network(r) if r.subnet else None,
-                                                          lost=details["heartbeats_lost"]["by_code"],
-                                                          records=running.records(r),
-                                                          fight=fight.page_part(details["fight"]["repeats"],
-                                                                                r.fight_proofs) if r.fight else ""))
-    write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
+    details = _write_run(r, doc, run_name)
     if r.fight:
         for i, rep in enumerate(details["fight"]["repeats"]):
             print(("" if len(details["fight"]["repeats"]) == 1 else f"Repeat {i + 1}: ") + rep["headline"])
