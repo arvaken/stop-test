@@ -691,6 +691,7 @@ def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[
                 elif outcome == "died":
                     s = h["last"]
                     said = DIED_AFTER.format(s=_seconds(s)) if s is not None and s > 0 else DIED_UNSEEN
+                    s = s if s is not None and s > 0 else None      # its last landing was before the stop: no time after
                 else:
                     s, said = None, NOT_MEASURED_BECAUSE.format(why=h["reason"])
             rows.append({"row": w.row, "path": w.path, "family": w.family, "way": w.words, "outcome": outcome,

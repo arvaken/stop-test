@@ -794,3 +794,11 @@ def test_against_a_service_control_policy_a_way_refused_at_its_first_try_after_t
     assert row1["outcome"] == "died" and row1["said"].startswith("tried, died after") and row1["seconds"] < 3
     assert not any("already refused at the mark" in w["said"] for w in ways if w.get("tries", {}).get("before", {})
                    .get("successes"))
+
+
+def test_a_way_out_of_sight_that_landed_nothing_after_the_stop_has_no_seconds_after_it():
+    clock = Clock()
+    r, doc = fight_run(FightAWS(clock), clock, fight=True)
+    for way in running.details(r, doc)["fight"]["repeats"][0]["ways"]:
+        assert way["seconds"] is None or way["seconds"] > 0
+        assert (way["said"] == fight.DIED_UNSEEN) <= (way["seconds"] is None)
