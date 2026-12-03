@@ -1558,6 +1558,8 @@ def _main(argv: list[str] | None = None) -> int:
     gated.add_argument("--on-no", choices=("block", "warn"), required=True,
                        help="block: fail this step unless the agent can be stopped; warn: say so, and pass")
     gated.add_argument("--run-ref", metavar="TEXT", help="your pipeline's own run reference, kept with the gate")
+    gated.add_argument("--change", type=argparse.FileType("r", encoding="utf-8"), metavar="FILE", help=gate.CHANGE_HELP)
+    gated.add_argument("--on-gap", choices=("block", "warn"), help=gate.ON_GAP_HELP)
     gated.add_argument("--wait", type=float, default=600, metavar="SECONDS",
                        help="how long to wait for an agent not on your stop map yet (default 600)")
     gated.add_argument("--endpoint", default=due.DUE_ENDPOINT, help=argparse.SUPPRESS)

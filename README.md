@@ -1012,6 +1012,36 @@ pass. If Arvaken does not answer, that counts as not determined. `--run-ref` kee
 the gate. Each gate is kept in your audit trail in the app. A yes says what your stop map shows that day: it is not a
 certification.
 
+### Ask about a change before you make it
+
+Before your pipeline changes a role's policies, the gate can also say what the change would do:
+
+```
+stop-test gate --key <your runner's key ARN> --engagement <engagement id> --agent <the agent's ARN> --on-no warn --change change.json --on-gap block
+```
+
+`change.json` lists the change as one to twenty edits, each to one role:
+
+```json
+[
+  {"op": "detach", "role": "arn:aws:iam::123456789012:role/refunds-agent", "arn": "arn:aws:iam::123456789012:policy/refunds-stop"},
+  {"op": "put", "role": "arn:aws:iam::123456789012:role/refunds-agent", "name": "pass-role",
+   "document": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "iam:PassRole", "Resource": "*"}]}}
+]
+```
+
+An edit is `attach` or `detach` (a managed policy, by its `arn`; `attach` may carry its `document`), or `put` or
+`delete` (a policy written on the role, by its `name`; `put` carries its `document`). The file is sent inside the
+signed question, and it is the one thing more that leaves your account: role names, policy ARNs and the policy
+documents you put in it. Arvaken works out, from your runner's newest reading, what the change would do to the paths of
+every agent that runs as those roles, and the gate prints it beside its own answer. It is a what if, not a measurement,
+and it changes nothing in your account. Arvaken keeps the change and that answer for no longer than an hour, and
+neither is in your audit trail.
+
+With `--on-gap block`, the step fails if the change would leave a path of any of those agents not covered, or if
+Arvaken could not say. With `--on-gap warn`, the gate prints it and passes. The gate's own answer, and `--on-no`, are
+about the agent as it is today, as before.
+
 ## The permissions it needs
 
 The kit runs with your own credentials. To give it only what a run needs, use the ready-made policy for your cloud in

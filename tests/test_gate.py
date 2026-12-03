@@ -1,10 +1,14 @@
 """`stop-test gate` (the plan, wave 2, D; Arvaken's 0212): the question it signs is Arvaken's own gate question; it
-waits while the agent is not on the map, then asks once more with final=1; and only a yes passes a blocking gate."""
+waits while the agent is not on the map, then asks once more with final=1; and only a yes passes a blocking gate.
+With --change (Arvaken's 0233) the change is signed inside the question, and --on-gap decides what a gap does."""
 from __future__ import annotations
 
+import io
 import json
 from argparse import Namespace
 from datetime import datetime, timezone
+
+import pytest
 
 from arvaken_stop_test import gate
 from arvaken_stop_test.cli import main
@@ -36,9 +40,11 @@ def a_world(answers):
                          "clock": lambda: next(clock), "say": lambda s: None}
 
 
-def args(on_no="block", wait=600):
+def args(on_no="block", wait=600, change=None, on_gap=None):
     return Namespace(key=KEY, engagement=ENG, agent=AGENT, on_no=on_no, run_ref=None, endpoint="https://ingest.test",
-                     app="https://app.test", wait=wait)
+                     app="https://app.test", wait=wait,
+                     change=None if change is None else io.StringIO(change if isinstance(change, str) else json.dumps(change)),
+                     on_gap=on_gap)
 
 
 def told(answer, verdict, reason="Stoppable on every path we check."):
@@ -80,3 +86,87 @@ def test_the_command_needs_block_or_warn(capsys):
     except SystemExit as e:
         assert e.code == 2
     assert "--on-no" in capsys.readouterr().err
+
+
+ROLE = "arn:aws:iam::123456789012:role/refunds-agent"
+CHANGE = [{"op": "detach", "role": ROLE, "arn": "arn:aws:iam::123456789012:policy/refunds-stop"},
+          {"op": "put", "role": ROLE, "name": "pass-role",
+           "document": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "iam:PassRole", "Resource": "*"}]}}]
+B4 = f"With this change, {AGENT} would have 1 path not covered. Not measured."
+STAMP = "Worked out from your runner's reading of 3 Dec 2026, by Arvaken's rule stop-map/9."
+
+
+def with_what_if(gap, lines=(B4,), answer="yes"):
+    return 200, json.dumps({"answered": True, "answer": answer, "verdict": "stoppable", "reason": "Stoppable.",
+                            "what_if": {"label": "What if, not measured", "lines": list(lines), "stamp": STAMP,
+                                        "gap": gap}}).encode()
+
+
+def test_a_change_is_signed_inside_the_question_and_no_question_without_one_changes():
+    q = json.loads(gate.question(key_arn=KEY, engagement=ENG, agent=AGENT, on_no="warn", run_ref=None, at=AT, change=CHANGE))
+    assert q["change"] == CHANGE and sorted(q) == ["agent", "ask", "at", "change", "engagement", "key", "on_no", "run_ref", "v"]
+    assert "change" not in json.loads(gate.question(key_arn=KEY, engagement=ENG, agent=AGENT, on_no="warn", run_ref=None, at=AT))
+    posted, _, over = a_world([with_what_if(False, ["With this change, no path would change. Not measured."])])
+    assert gate.run(args("warn", change=CHANGE, on_gap="block"), **over) == gate.PASSED
+    assert json.loads(posted[0][2])["change"] == CHANGE                       # what was signed and sent
+    assert gate.read_change(json.dumps({"change": CHANGE})) == CHANGE         # either shape of file
+
+
+def test_a_gap_blocks_or_warns_by_on_gap_and_the_what_if_is_printed_as_the_app_worded_it(capsys):
+    _, _, over = a_world([with_what_if(True)])
+    assert gate.run(args("warn", change=CHANGE, on_gap="block"), **over) == gate.BLOCKED   # the agent is a yes today
+    out = capsys.readouterr().out
+    assert "Yes: this agent can be stopped." in out
+    assert f"What if, not measured:\n  {B4}\n  {STAMP}\n{gate.SAID_GAP_BLOCKED}" in out
+    _, _, over = a_world([with_what_if(True)])
+    assert gate.run(args("warn", change=CHANGE, on_gap="warn"), **over) == gate.PASSED
+    assert gate.SAID_GAP_WARNED in capsys.readouterr().out
+    # no gap: nothing more is said, and the gate's own answer alone decides
+    _, _, over = a_world([with_what_if(False, answer="no")])
+    assert gate.run(args("block", change=CHANGE, on_gap="block"), **over) == gate.BLOCKED
+    out = capsys.readouterr().out
+    assert gate.SAID_BLOCKED in out and gate.SAID_GAP_BLOCKED not in out
+
+
+def test_where_arvaken_could_not_say_a_blocking_gap_fails_closed(capsys):
+    _, _, over = a_world([with_what_if(None, ["No answer came this time. Ask again in a minute."])])
+    assert gate.run(args("warn", change=CHANGE, on_gap="block"), **over) == gate.BLOCKED
+    assert gate.SAID_GAP_UNKNOWN_BLOCKED in capsys.readouterr().out
+    _, _, over = a_world([told("yes", "stoppable")])                           # an app that says no what if at all
+    assert gate.run(args("warn", change=CHANGE, on_gap="block"), **over) == gate.BLOCKED
+    _, _, over = a_world([with_what_if(None)])
+    assert gate.run(args("warn", change=CHANGE, on_gap="warn"), **over) == gate.PASSED
+    assert gate.SAID_GAP_UNKNOWN_WARNED in capsys.readouterr().out
+
+
+def test_it_asks_again_quickly_while_the_change_is_worked_out_and_says_nothing_of_the_map():
+    working = (202, json.dumps({"answered": False, "waiting": True, "working": "what_if"}).encode())
+    said, slept = [], []
+    _, got, over = a_world([working, working, with_what_if(False)])
+    over.update(say=said.append, sleep=slept.append)
+    assert gate.run(args("warn", change=CHANGE, on_gap="block"), **over) == gate.PASSED
+    assert len(got) == 3 and said == [] and slept == [2.0, 2.0]
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    ("not json", "a JSON file"),
+    ([], "1 to 20 edits"),
+    ([CHANGE[0]] * 21, "1 to 20 edits"),
+    ([{"op": "replace", "role": ROLE}], "attach, detach, put or delete"),
+    ([{**CHANGE[0], "role": "refunds-agent"}], "role's ARN"),
+    ([{**CHANGE[0], "arn": "refunds-stop"}], "policy's ARN"),
+    ([{"op": "put", "role": ROLE, "name": "pass-role"}], "and its document"),
+    ([{**CHANGE[0], "why": "cleanup"}], "names op, role and arn"),
+])
+def test_a_change_not_in_its_shape_is_refused_before_anything_is_signed(capsys, change, said):
+    posted, _, over = a_world([])
+    assert gate.run(args("warn", change=change, on_gap="warn"), **over) == 2
+    assert said in capsys.readouterr().out and posted == []
+
+
+def test_change_and_on_gap_go_together(capsys):
+    posted, _, over = a_world([])
+    assert gate.run(args("warn", change=CHANGE), **over) == 2
+    assert gate.CHANGE_NEEDS_ON_GAP in capsys.readouterr().out
+    assert gate.run(args("warn", on_gap="block"), **over) == 2
+    assert gate.ON_GAP_NEEDS_CHANGE in capsys.readouterr().out and posted == []
