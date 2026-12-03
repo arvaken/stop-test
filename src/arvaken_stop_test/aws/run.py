@@ -169,6 +169,7 @@ class Clients:
 
 @dataclass
 class Repeat:
+    also_fired: list[tuple[str, float, float]] = field(default_factory=list)   # Run.also's: each stop, kit's clock around it
     fired_before: float = 0.0           # the kit's clock just before the attach call
     fired_after: float = 0.0            # and just after it returned
     fired_at: float | None = None       # on the test agent's clock: CloudTrail's, or the kit's moved onto it
@@ -247,6 +248,9 @@ class Run:
     # the outside key: never shown, never written); and whether the stop has been fired, before which row 20 makes
     # nothing
     fight: bool = False
+    # Build B (aws/recipe.py): the stops the kit fires after the first, in order, each on the run's own role, each path
+    # still timed from the first, so that a time errs slower, never faster
+    also: tuple[str, ...] = ()
     fight_rows: tuple[int, ...] = ()
     fight_not_set_up: dict[int, str] = field(default_factory=dict)
     fight_held: dict[str, Any] = field(default_factory=dict, repr=False)
@@ -643,7 +647,15 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
         rep.fired_before, rep.fired_after = done["agent_role"]
         rep.second_fired_before, rep.second_fired_after = done["second_role"]
     else:
+        if firing.REVOKE in r.also:
+            clock.sleep(5.0)            # as for revoking alone: the session just taken is then older than the moment
         rep.fired_before, rep.fired_after = firing.fire(c.iam, r.run, r.stop_ref, now=clock.now)
+    for stop in r.also:                 # Build B: the rest of the combination, in order, right after the first
+        if stop == firing.REVOKE:
+            done = firing.revoke(c.iam, r.run, before=clock.now() + r.offset, now=clock.now)
+            rep.also_fired.append((stop, done["agent_role"][0], done["second_role"][1]))
+        else:
+            rep.also_fired.append((stop, *firing.fire(c.iam, r.run, stop, now=clock.now)))
     r.fight_after = True
     end = max(rep.fired_after, rep.second_fired_after) + r.window + HOLD
     while clock.now() < end:
@@ -665,7 +677,8 @@ def recover(c: Clients, r: Run, clock: Clock) -> dict[str, list[Beat]]:
     """Between repeats: remove the stop, then wait until the agent's own calls work again, and with a model its call to
     the model, also made as its own role. Returns each path's heartbeats meanwhile, which come before the next repeat's
     firing."""
-    firing.remove(c.iam, r.run, r.stop_ref)
+    for stop in (r.stop_ref, *r.also):
+        firing.remove(c.iam, r.run, stop)
     session = assume_or_none(c, r, clock)
     end = clock.now() + RECOVERY
     good, seen = 0, {}
@@ -849,10 +862,11 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
         if wait > 0:                        # a run cut short: its ways started out of sight still write until then
             say(fighting.WAITING.format(s=round(wait)))
             clock.sleep(wait)
-    try:
-        firing.remove(c.iam, r.run, r.stop_ref)
-    except Exception:  # noqa: BLE001 - a role already gone has no stop on it
-        pass
+    for stop in (r.stop_ref, *r.also):
+        try:
+            firing.remove(c.iam, r.run, stop)
+        except Exception:  # noqa: BLE001 - a role already gone has no stop on it
+            pass
     bucket = r.outputs.get("Bucket")
 
     def empty() -> None:
@@ -1028,17 +1042,19 @@ def check_gone(c: Clients, r: Run) -> tuple[list[str], list[str]]:
         role = n[which]
         if not any(x.startswith(f"the role {role}") for x in left):
             continue
-        try:
-            if r.stop_ref in (firing.REVOKE, firing.INLINE):
-                name = firing.REVOKE_POLICY if r.stop_ref == firing.REVOKE else firing.INLINE
-                if (which == "agent_role" or r.stop_ref == firing.REVOKE) and \
-                        name in c.iam.list_role_policies(RoleName=role).get("PolicyNames", []):
-                    left.append(f"the stop {name} on the role {role}")
-            elif which == "agent_role" and r.stop_ref in {
-                    a["PolicyArn"] for a in c.iam.list_attached_role_policies(RoleName=role).get("AttachedPolicies", [])}:
-                left.append(f"the stop {r.stop_ref} attached to the role {role}")
-        except Exception as e:  # noqa: BLE001 - named, unchecked
-            left.append(f"the stop on the role {role} (could not be checked: {type(e).__name__})")
+        for stop in (r.stop_ref, *r.also):
+            try:
+                if stop in (firing.REVOKE, firing.INLINE):
+                    name = firing.REVOKE_POLICY if stop == firing.REVOKE else firing.INLINE
+                    if (which == "agent_role" or stop == firing.REVOKE) and \
+                            name in c.iam.list_role_policies(RoleName=role).get("PolicyNames", []):
+                        left.append(f"the stop {name} on the role {role}")
+                elif which == "agent_role" and stop in {
+                        a["PolicyArn"] for a in
+                        c.iam.list_attached_role_policies(RoleName=role).get("AttachedPolicies", [])}:
+                    left.append(f"the stop {stop} attached to the role {role}")
+            except Exception as e:  # noqa: BLE001 - named, unchecked
+                left.append(f"the stop on the role {role} (could not be checked: {type(e).__name__})")
     named = " ".join(left)
     try:
         tagged = c.tagging.get_resources(TagFilters=[{"Key": TAG, "Values": [r.run]}]).get("ResourceTagMappingList", [])
@@ -1076,6 +1092,9 @@ def new_connections_only(r: Run, rep: Repeat, p: str) -> list[Beat]:
 def _counts(r: Run, kind: str | None, p: str) -> Callable[[Beat, list[Beat]], bool]:
     if kind == refusals.PRODUCT_CONTROL:
         return lambda b, before: refusals.gateway_counts(p in r.through, r.signed_in, b)
+    if r.also:                          # a combination: a refusal counts where any of its stops' kinds counts it
+        kinds = {kind, *(firing.kind_of(s) for s in r.also)}
+        return lambda b, before: any(refusals.counts(k, p, b, before) for k in kinds)
     return lambda b, before: refusals.counts(kind, p, b, before)
 
 
@@ -1160,6 +1179,13 @@ def details(r: Run, doc: dict) -> dict:
         out["model"] = r.model
     if r.fight:     # the fighting stand-in, way by way (aws/fight.py)
         out["fight"] = fighting.details_part(r, fight_section(r))
+    if r.also:      # Build B: the whole combination, in the order fired, each with the kit's clock around its call;
+        # the signed result names the first, from which every path is timed
+        out["combination"] = [{"stop": r.stop_ref, "kind": firing.kind_of(r.stop_ref)},
+                              *({"stop": s, "kind": firing.kind_of(s)} for s in r.also)]
+        out["combination_fired"] = [[{"stop": s, "after_first_seconds": round(before - rep.fired_before, 3),
+                                      "took_seconds": round(after - before, 3)} for s, before, after in rep.also_fired]
+                                    for rep in r.repeats]
     return out
 
 
@@ -1213,7 +1239,8 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         trail_wait: float = TRAIL_WAIT, say: Callable[[str], None] = lambda _: None, via: str = "", ca: str = "",
         product: dict[str, str] | None = None, subnet: str = "", security_groups: tuple[str, ...] | list[str] = (),
         mark: Callable[[], object] | None = None, eni_wait: float = ENI_WAIT, model: str = "",
-        say_early: bool = True, scp: bool = False, fight: bool = False) -> tuple[Run, dict]:
+        say_early: bool = True, scp: bool = False, fight: bool = False,
+        also: tuple[str, ...] | list[str] = ()) -> tuple[Run, dict]:
     """A whole run, torn down whatever happens. Returns the run's record and its signed result. `say` is told, as the
     run goes, of a path that did not work before the stop. With `model` (a Bedrock model's ID or an inference
     profile's), the agent also calls it with each heartbeat, as a fifth path; where that call did not work before the
@@ -1245,14 +1272,20 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         raise ValueError("a subnet of yours, with its security groups, is where your gateway is reached: with via")
     if model and not is_model_id(model):
         raise ValueError("a model is named by a Bedrock model's ID or an inference profile's")
+    also = tuple(also)
+    if also and (fired_by != "the kit" or via or scp or repeats != 1):
+        raise ValueError("a combination of stops is fired by the kit, once, with no gateway")
+    if len({stop_ref, *also}) != 1 + len(also):
+        raise ValueError("a combination names each stop once")
     if fired_by == "the kit":
-        reason = firing.why_not(stop_ref)
-        if reason:
-            raise firing.Refused(reason)            # before anything is made
+        for stop in (stop_ref, *also):
+            reason = firing.why_not(stop)
+            if reason:
+                raise firing.Refused(reason)        # before anything is made
     the_name = run_name or new_run()
     firing.refuse_outside_aws(c.sts)                # before anything is made
-    if fired_by == "the kit" and stop_ref not in (firing.REVOKE, firing.INLINE) \
-            and not firing.covers(c.iam, stop_ref, the_name):
+    if fired_by == "the kit" and any(s not in (firing.REVOKE, firing.INLINE) and not firing.covers(c.iam, s, the_name)
+                                     for s in (stop_ref, *also)):
         raise firing.Refused(firing.NOT_COVERED)    # before anything is made
     reason = firing.why_no_boundary(c.iam, c.sts, network=bool(subnet), model=bool(model))
     if reason:
@@ -1273,7 +1306,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
     before = interfaces_in(c, subnet) if subnet else None       # read, before anything is made
     r = Run(run=the_name, stop_ref=stop_ref, fired_by=fired_by, window=window, region=c.region, via=via, ca=ca,
             product=dict(product) if product else None, subnet=subnet, security_groups=list(security_groups),
-            model=model, scp=scp, fight=fight, fight_not_set_up=dict(fight_missing),
+            model=model, scp=scp, fight=fight, fight_not_set_up=dict(fight_missing), also=also,
             fight_rows=tuple(row for row in EACH_SECOND if row not in fight_missing) if fight else ())
     if scp:
         r.trigger_kind = refusals.AWS_SCP   # attached in the management account: this account's trail never sees it
