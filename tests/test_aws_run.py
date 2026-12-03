@@ -311,7 +311,10 @@ class FakeAWS:
             if self.stopped():
                 raise RuntimeError("AccessDenied on sts:AssumeRole")
             if self.assume_lag and self.removed_at is not None and self.clock.now() < self.removed_at + self.assume_lag:
-                body = {"errorMessage": "not authorized to perform: sts:AssumeRole", "errorType": "ClientError"}
+                body = {"errorMessage": "An error occurred (AccessDenied) when calling the AssumeRole operation: User: "
+                                        "arn:aws:sts::111122223333:assumed-role/x/y is not authorized to perform: "
+                                        "sts:AssumeRole on resource: arn:aws:iam::111122223333:role/z",
+                        "errorType": "ClientError"}
                 self.clock.t += 0.1                      # the agent's error, as Lambda returns it: no session
                 return {"Payload": io.BytesIO(json.dumps(body).encode()), "FunctionError": "Unhandled"}
             if not through("another_identity"):          # the agent's error, as Lambda returns it: no session
@@ -602,11 +605,24 @@ def test_a_repeat_waits_for_the_second_role_to_be_taken_again_after_the_stop_cam
     assert all(rep["another_identity"]["outcome"] != "not run" for rep in doc["repeats"])
 
 
-def test_a_session_never_taken_again_is_said_by_its_error_not_a_crash():
+def test_a_repeat_whose_session_is_never_taken_goes_on_without_that_path_and_the_run_is_not_lost():
+    """Run 47185090944 (3 December 2026): 120 seconds of trying again was not enough, and the whole run was lost."""
     clock = Clock()
     aws = FakeAWS(clock, assume_lag=10_000.0)
-    with pytest.raises(running.NoSession, match="ClientError"):
-        a_run(aws, clock, repeats=2)
+    r, doc = a_run(aws, clock, repeats=2)
+    first, second = doc["repeats"]
+    assert first["another_identity"]["outcome"] != "not run" and second["another_identity"]["outcome"] == "not run"
+    assert [rep["own_calls"]["outcome"] for rep in doc["repeats"]] == ["stopped", "stopped"]
+    assert r.repeats[1].no_session == "ClientError: AccessDenied"       # AWS's code, never the text: it names roles
+    assert "role/z" not in json.dumps(doc) + json.dumps(running.details(r, doc))
+    assert running.ASSUME_AGAIN >= 600
+
+
+def test_a_session_iam_gives_back_within_minutes_is_waited_for():
+    clock = Clock()
+    aws = FakeAWS(clock, assume_lag=400.0)
+    r, doc = a_run(aws, clock, repeats=2)
+    assert all(rep["another_identity"]["outcome"] != "not run" for rep in doc["repeats"])
 
 
 def test_with_the_customers_own_trigger_the_kit_times_from_the_change_it_sees_and_fires_nothing_itself():

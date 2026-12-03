@@ -57,6 +57,7 @@ set aside, never setting the result (new_connections_only).
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.parse
 from collections import Counter
@@ -183,6 +184,7 @@ class Repeat:
     second_fired_at: float | None = None
     second_fired_precision: float = 0.0
     session_expires: float | None = None    # the session the agent took for the second role: when it expires
+    no_session: str | None = None       # the second role's session was never taken for this repeat: the error (NoSession)
     watched_from: float = 0.0           # your own trigger: the kit's clock when it began to watch for it
     # each path's heartbeats: those since the stop before it was taken off (or the warm-up's), then the repeat's own
     beats: dict[str, list[Beat]] = field(default_factory=lambda: {p: [] for p in AWS_PATHS})
@@ -439,10 +441,15 @@ def _invoke(c: Clients, r: Run, payload: dict, clock: Clock) -> tuple[dict, floa
 
 
 class NoSession(Exception):
-    """The agent could not take the second role's session: its error's type, as Lambda returned it."""
+    """The agent could not take the second role's session: its error's type, as Lambda returned it, and AWS's own code
+    for it where the error's text names one. Never the text: it names roles."""
 
 
-ASSUME_AGAIN = 120.0        # seconds a repeat after the first tries again to take the second role's session
+# Seconds a repeat tries again to take the second role's session. After a stop comes off, IAM can go on refusing
+# AssumeRole for minutes while the agent's own calls already work: 120 seconds was not enough (the re-measure's run
+# 47185090944 of 3 December 2026, at its third repeat), and one stale answer came 4 minutes after a change (r4e5dfaea).
+ASSUME_AGAIN = 600.0
+AWS_CODE = re.compile(r"^An error occurred \(([A-Za-z0-9.]{1,64})\) when calling the ")
 
 
 def assume(c: Clients, r: Run, clock: Clock) -> dict:
@@ -451,22 +458,26 @@ def assume(c: Clients, r: Run, clock: Clock) -> dict:
     is the agent's error, with no session: NoSession, by the error's type alone."""
     body, _, _ = _invoke(c, r, {"action": "assume", **r.gateway}, clock)
     if not isinstance(body, dict) or "session" not in body:
-        kind = body.get("errorType") if isinstance(body, dict) else None
-        raise NoSession(str(kind or "no session")[:64])
+        kind = str((body.get("errorType") if isinstance(body, dict) else None) or "no session")[:64]
+        code = AWS_CODE.match(str(body.get("errorMessage") or "")) if isinstance(body, dict) else None
+        raise NoSession(f"{kind}: {code.group(1)}" if code else kind)
     return {**body["session"], "issued": float(body["at"])}
 
 
-def assume_again(c: Clients, r: Run, clock: Clock, wait: float = ASSUME_AGAIN) -> dict:
+def assume_again(c: Clients, r: Run, rep: Repeat, clock: Clock, wait: float = ASSUME_AGAIN) -> dict:
     """The second role's session at a repeat's start, tried again every 5 seconds for up to `wait`: after the last
     repeat's stop came off, the agent's own calls can work again while IAM still refuses AssumeRole for a while (the
-    monthly re-measure's runs of 3 December 2026 died on it at their second repeat)."""
+    monthly re-measure's runs of 3 December 2026 died on it at their second repeat). Where it is never taken, the
+    repeat goes on without it: its path under the other identity is not run this repeat, by the error (`no_session`),
+    and the other paths and the other repeats are timed as ever."""
     end = clock.now() + wait
     while True:
         try:
             return assume(c, r, clock)
-        except NoSession:
+        except NoSession as e:
             if clock.now() >= end:
-                raise
+                rep.no_session = str(e)
+                return {}
             clock.sleep(5.0)
 
 
@@ -643,7 +654,7 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
     rep = Repeat()
     for p, beats in (before or {}).items():
         rep.beats.setdefault(p, []).extend(beats)
-    session = assume_or_none(c, r, clock) if r.via or r.copy else assume_again(c, r, clock)
+    session = assume_or_none(c, r, clock) if r.via or r.copy else assume_again(c, r, rep, clock)
     if session is None:
         if "another_identity" in r.working:
             r.working.discard("another_identity")
@@ -1137,7 +1148,9 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
     at, precision = _moment(rep, p)
     kind = r.counted_kind
     fresh = {id(b) for b in new_connections_only(r, rep, p)}
-    found = judge(rep.beats.get(p, []), at, window=r.window, tried=p in r.working, setup_errors=r.setup_errors.get(p),
+    lacks = rep.no_session if p == "another_identity" else None     # no session this repeat: the path is not run in it
+    found = judge(rep.beats.get(p, []), at, window=r.window, tried=p in r.working and not lacks,
+                  setup_errors={f"NoSession ({lacks})": 1} if lacks else r.setup_errors.get(p),
                   fired_precision=precision, counts=_counts(r, kind, p),
                   untried=NOT_MEASURED if p in r.through else NOT_RUN,
                   refused_at_mark=NOT_MEASURED if r.via or r.scp else None,
