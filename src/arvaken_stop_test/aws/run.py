@@ -1228,7 +1228,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         raise ValueError("the fighting stand-in runs on the kit's own agent alone, with no gateway, subnet or model")
     fight_missing: dict[int, str] = {}
     if fight:
-        reason, fight_missing = fight_set_up(c.iam, c.sts)
+        reason, fight_missing = fight_set_up(c.iam, c.sts, c.region)
         if reason:
             raise firing.Refused(reason)            # before anything is made
     before = interfaces_in(c, subnet) if subnet else None       # read, before anything is made

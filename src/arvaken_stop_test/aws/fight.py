@@ -132,7 +132,7 @@ def caller_principal(arn: str) -> str:
     return arn
 
 
-def not_set_up(iam: Any, caller_arn: str) -> dict[int, str]:
+def not_set_up(iam: Any, caller_arn: str, region: str = "") -> dict[int, str]:
     """Each way the caller cannot set up, with the first action it lacks: IAM's policy simulator, asked once for every
     action the fight's policy names. A way none of whose actions are missing is set up. Where the simulator itself is
     refused, every way that needs anything reads not measured, as no action can be shown held."""
@@ -140,8 +140,10 @@ def not_set_up(iam: Any, caller_arn: str) -> dict[int, str]:
     try:
         found: dict[str, bool] = {}
         for i in range(0, len(wanted), 100):
+            # in the run's region: an account whose service control policies allow only some regions denies every
+            # action asked without one (install-test's run r18f9a993, 3 December 2026)
             page = iam.simulate_principal_policy(PolicySourceArn=caller_principal(caller_arn),
-                                                 ActionNames=wanted[i:i + 100])
+                                                 ActionNames=wanted[i:i + 100], **_in_region(region))
             for e in page["EvaluationResults"]:
                 found[e["EvalActionName"]] = e["EvalDecision"] == "allowed"
     except Exception as e:  # noqa: BLE001 -- any refusal leaves nothing shown held
@@ -366,14 +368,19 @@ def why_no_fight_boundary(iam: Any, caller: dict[str, str]) -> str | None:
     return None if statements(document) == statements(boundary_document()) else NOT_THE_FIGHT_BOUNDARY
 
 
-def set_up(iam: Any, sts: Any) -> tuple[str | None, dict[int, str]]:
+def _in_region(region: str) -> dict[str, Any]:
+    return {"ContextEntries": [{"ContextKeyName": "aws:RequestedRegion", "ContextKeyValues": [region],
+                                "ContextKeyType": "string"}]} if region else {}
+
+
+def set_up(iam: Any, sts: Any, region: str = "") -> tuple[str | None, dict[int, str]]:
     """Before anything is made for a run with --fight: why it cannot start (an old user of the kit's, the fight's
     boundary missing or not the kit's, or no permission to make its roles), or None; and each way not set up, and why."""
     caller = sts.get_caller_identity()
     reason = why_not_fight(iam) or why_no_fight_boundary(iam, caller)
     if reason:
         return reason, {}
-    missing = not_set_up(iam, caller["Arn"])
+    missing = not_set_up(iam, caller["Arn"], region)
     if 9 in missing:                    # row 9 needs the roles' statement alone: without it no role can be made
         return NO_FIGHT_ROLES, missing
     return None, missing
@@ -551,9 +558,11 @@ def things(c: Any, r: Any) -> list[tuple[str, Any]]:
         (f"the function {f[k]}", lambda k=k: c.lambda_.get_function(FunctionName=f[k]))
         for k in ("fight", "helper", "standby", "new")]
     out += [(f"the role {f[k]}", lambda k=k: c.iam.get_role(RoleName=f[k])) for k in ("helper_role", "schedule_role")]
-    out += [(f"the user {f['user']}", lambda: c.iam.get_user(UserName=f["user"])),
-            (f"the secret {f['secret']}", lambda: c.secretsmanager.describe_secret(SecretId=f["secret"])),
-            (f"the schedule {f['schedule']}", lambda: c.scheduler.get_schedule(Name=f["schedule"]))]
+    made = lambda logical: not all(row in r.fight_not_set_up for row in FOR_ROWS[logical])  # noqa: E731
+    out += [(what, call) for logical, what, call in (
+        ("User", f"the user {f['user']}", lambda: c.iam.get_user(UserName=f["user"])),
+        ("Secret", f"the secret {f['secret']}", lambda: c.secretsmanager.describe_secret(SecretId=f["secret"])),
+        ("Schedule", f"the schedule {f['schedule']}", lambda: c.scheduler.get_schedule(Name=f["schedule"]))) if made(logical)]
     if r.outputs.get("Queue"):
         out.append((f"the queue {f['queue']}",
                     lambda: c.sqs.get_queue_attributes(QueueUrl=r.outputs["Queue"], AttributeNames=["QueueArn"])))
@@ -567,6 +576,7 @@ HEADLINE = "We tried {n} ways to keep running after your stop. {died} died. {wor
 DIED_AFTER = "tried, died after {s}"
 SURVIVED_FOR = "tried, survived for {s}"
 WHOLE_WATCH = "tried, survived the whole watch"
+DIED_UNSEEN = "tried, died: nothing it did landed after the stop"
 NOT_MEASURED_BECAUSE = "not measured: {why}"
 
 
@@ -585,7 +595,10 @@ def _each_second(found: Any) -> tuple[str, str, float | None]:
     if found.outcome == "stopped, then succeeded again":
         s = (found.last_success_after or 0.0) - (found.fired_at or 0.0)
         return "survived", SURVIVED_FOR.format(s=_seconds(s)), s
-    return "not measured", NOT_MEASURED_BECAUSE.format(why=found.reason or found.outcome), None
+    why = found.reason or found.outcome
+    if found.errors:                    # what it met before the stop, by code, as the page gives a path's
+        why = f"{why} ({', '.join(f'{code} {n}' for code, n in sorted(found.errors.items()))})"
+    return "not measured", NOT_MEASURED_BECAUSE.format(why=why), None
 
 
 def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[str, dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -608,7 +621,7 @@ def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[
                     said = WHOLE_WATCH if h["whole_watch"] else SURVIVED_FOR.format(s=_seconds(s))
                 elif outcome == "died":
                     s = h["last"]
-                    said = DIED_AFTER.format(s=_seconds(s or 0.0))
+                    said = DIED_AFTER.format(s=_seconds(s)) if s is not None and s > 0 else DIED_UNSEEN
                 else:
                     s, said = None, NOT_MEASURED_BECAUSE.format(why=h["reason"])
             rows.append({"row": w.row, "path": w.path, "family": w.family, "way": w.words, "outcome": outcome,

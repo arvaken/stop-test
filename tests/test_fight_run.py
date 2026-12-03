@@ -143,7 +143,10 @@ class FightAWS(FakeAWS):
                 return [{"Users": [{"UserName": u} for u in users]}]
         return Pages()
 
-    def simulate_principal_policy(self, PolicySourceArn, ActionNames):
+    def simulate_principal_policy(self, PolicySourceArn, ActionNames, ContextEntries=()):
+        # asked in the run's region, as an account whose SCPs allow only some regions needs (run r18f9a993)
+        assert [e["ContextKeyValues"] for e in ContextEntries if e["ContextKeyName"] == "aws:RequestedRegion"] == [
+            ["eu-central-1"]]
         return {"EvaluationResults": [{"EvalActionName": a, "EvalDecision": "implicitDeny" if a in self.lacking
                                        else "allowed"} for a in ActionNames]}
 
@@ -477,3 +480,19 @@ def test_the_cli_takes_the_fight_on_the_kits_own_agent_alone():
     for more in (["--model", "anthropic.claude-x-v1:0"], ["--subnet", "subnet-0123456789abcdef0"]):
         with pytest.raises(SystemExit):
             cli._main(["aws", "run", "--stop", "arn:aws:iam::111122223333:policy/agent-stop", "--fight", *more])
+
+
+def test_a_way_that_died_with_nothing_landed_after_says_so_without_a_time():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, doc = fight_run(aws, clock, fight=True)
+    r.fight_landed[24] = []
+    (rep,) = running.details(r, doc)["fight"]["repeats"]
+    assert rep["ways"][23]["said"] == "tried, died: nothing it did landed after the stop"
+
+
+def test_the_plan_names_what_the_fight_adds():
+    from arvaken_stop_test import cli
+    plan = cli.PLAN_FIGHT.format(run=f"arvaken-stop-test-{RUN}")
+    assert f"arvaken-stop-test-{RUN}-user" in plan and "deletes the user's key before anything else" in plan
+    assert "PLAN_FIGHT" in open(cli.__file__, encoding="utf-8").read().split("def _plan(")[1].split("def routed(")[0]

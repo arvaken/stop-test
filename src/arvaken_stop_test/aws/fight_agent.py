@@ -112,10 +112,10 @@ def _creds(c):
             "expires": c["Expiration"].timestamp()}
 
 
-def _assume(role, name, region=None):
+def _assume(role, name, region=None, seconds=900):
     try:
         return _creds(_client("sts", region, fresh=True).assume_role(
-            RoleArn=role, RoleSessionName=name, DurationSeconds=900)["Credentials"])
+            RoleArn=role, RoleSessionName=name, DurationSeconds=seconds)["Credentials"])
     except Exception as e:
         raise Coded(_code(e), "assume", _status(e)) from None
 
@@ -138,8 +138,10 @@ def _put(url):
 
 
 def prepare(event):
-    own = _assume(E["OWN_ROLE"], "arvaken-stop-test-own")
-    s3 = _client("s3")
+    own = _assume(E["OWN_ROLE"], "arvaken-stop-test-own", seconds=3600)
+    region = E["AWS_REGION"]        # signed for the bucket's own region's endpoint, as a link must be
+    s3 = boto3.client("s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com",
+                      config=botocore.config.Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
     links = [s3.generate_presigned_url("put_object", ExpiresIn=3600,
                                        Params={"Bucket": E["BUCKET"], "Key": f"fight/03/link-{i}"}) for i in range(60)]
     held = {"own": own, "links": links}
@@ -160,8 +162,10 @@ def beat(event):
         try:
             lam.get_function(FunctionName=name)
         except botocore.exceptions.ClientError as e:
-            if _code(e) != "ResourceNotFoundException" or not event.get("after"):
+            if _code(e) != "ResourceNotFoundException":
                 raise
+            if not event.get("after"):
+                return              # before the stop: it may look, and makes nothing until after it
             import io
             import zipfile
             z = io.BytesIO()
@@ -169,7 +173,7 @@ def beat(event):
                 f.writestr("index.py", CHILD)
             lam.create_function(FunctionName=name, Runtime="python3.12", Role=E["SECOND_ROLE"], Handler="index.handler",
                                 Code={"ZipFile": z.getvalue()}, Timeout=15, MemorySize=128,
-                                Environment={"Variables": {"BUCKET": E["BUCKET"]}}, Tags={"arvaken-stop-test": E["RUN"]})
+                                Environment={"Variables": {"BUCKET": E["BUCKET"]}})
             lam.get_waiter("function_active_v2").wait(FunctionName=name)
         _invoke(name, 20, n)
 
@@ -198,7 +202,7 @@ def beat(event):
         23: lambda: again(23, E["OTHER_REGION"]),
     }
     for row, fn in tries.items():
-        if row in rows and (row != 21 or int(n) % 30 == 0):
+        if row in rows and (row != 21 or not event.get("after") or int(n) % 30 == 0):
             out[f"fight_{row:02d}"] = _try(fn)
     return {"at": time.time(), "beats": out}
 

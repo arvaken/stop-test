@@ -257,6 +257,10 @@ def times(n: int) -> str:
 # CUSTOMER TEXT: approved by the founder's "Approve, and build ready-made stop", 02:38:00 UTC on 24 November 2026 (plan stages 3 and 4 wording, lines 12 to 16).
 QUICK_WINDOW = 5 * 60.0
 # CUSTOMER TEXT, new with Build A: goes to the founder with its first live run's page (BUILD-A-DESIGN.md, step 5)
+PLAN_FIGHT = ("- with --fight, adds to the stack the fighting stand-in ({run}-fight), a helper ({run}-helper) and a\n"
+              "  standby ({run}-standby), each with its role, one IAM user ({run}-user) and its access key, one\n"
+              "  secret, one queue and one schedule, all named {run}-*; the stand-in may make one more function,\n"
+              "  {run}-new, after the stop. It deletes the user's key before anything else at the end.")
 FIGHT_HELP = ("the test agent fights the stop: beside it, a stand-in of the kit's tries 24 ways to keep working after "
               "it, and the page says which died and which worked. Needs permissions/aws-boundary-fight.json and "
               "permissions/aws-fight-policy.json")
@@ -345,6 +349,7 @@ def _plan(args, run_name: str) -> str:
              f"- times each path for {int(args.window)} seconds after firing, {times(args.repeats)};",
              f"- invokes the test agent about {calls_for(args.window, args.repeats)} times;",
              *([PLAN_MODEL.format(model=args.model)] if args.model else []),
+             *([PLAN_FIGHT.format(run=n["stack"])] if getattr(args, "fight", False) else []),
              PLAN_REMOVES if args.via else
              "- then removes the stop it fired and everything it made, and names anything left."]
     if reason:
@@ -1570,6 +1575,9 @@ def _main(argv: list[str] | None = None) -> int:
                                                           fight=fight.page_part(details["fight"]["repeats"],
                                                                                 r.fight_proofs) if r.fight else ""))
     write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
+    if r.fight:
+        for i, rep in enumerate(details["fight"]["repeats"]):
+            print(("" if len(details["fight"]["repeats"]) == 1 else f"Repeat {i + 1}: ") + rep["headline"])
     # through a gateway, the calls to Arvaken's test address leave from the gateway's address where they go through it
     print(WROTE_THROUGH_A_GATEWAY.format(out=out) if args.via and "outside_key" in routed(args) else
           f"Wrote {out}, its page and its details. Nothing about your account was sent to Arvaken.")
