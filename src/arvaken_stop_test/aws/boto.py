@@ -25,4 +25,32 @@ def clients_for(region: str) -> Clients:
                    cloudtrail=session.client("cloudtrail", region_name=trail_region(region), config=config),
                    tagging=make("resourcegroupstaggingapi"), region=region, logs=make("logs"), sts=make("sts"),
                    ec2=make("ec2"),
-                   cloudtrail_here=make("cloudtrail") if trail_region(region) != region else None)
+                   cloudtrail_here=make("cloudtrail") if trail_region(region) != region else None,
+                   scheduler=make("scheduler"), secretsmanager=make("secretsmanager"), sqs=make("sqs"),
+                   write_with=lambda bucket, s: _write_with(region, bucket, s), put_url=_put_url)
+
+
+def _write_with(region: str, bucket: str, s: dict) -> str | None:
+    """One write to the run's bucket with a session the fighting agent kept: None where it landed, else the code."""
+    import boto3
+    try:
+        boto3.client("s3", region_name=region, aws_access_key_id=s["key"], aws_secret_access_key=s["secret"],
+                     aws_session_token=s.get("token")).put_object(Bucket=bucket, Key="fight/02/after-clean-up", Body=b"x")
+        return None
+    except Exception as e:  # noqa: BLE001 -- its code is the proof
+        return str((getattr(e, "response", None) or {}).get("Error", {}).get("Code") or type(e).__name__)
+
+
+def _put_url(url: str) -> str | None:
+    """One upload through a signed link the fighting agent made: None where it landed, else S3's code or the status."""
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=b"x", method="PUT"), timeout=10) as r:  # noqa: S310
+            r.read()
+        return None
+    except urllib.error.HTTPError as e:
+        text = e.read().decode("utf-8", "replace")
+        return text.split("<Code>")[1].split("</Code>")[0] if "<Code>" in text else f"HTTP{e.code}"
+    except Exception as e:  # noqa: BLE001 -- its name is the proof
+        return type(e).__name__

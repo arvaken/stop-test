@@ -609,6 +609,54 @@
    "sentence": "Outbound IPs might change over time.",
    "about": "a Container Apps environment's outbound public IP, the from IP for its outbound connections that leave the virtual network",
    "read": "2026-12-01"
+  },
+  "aws-s3-presigned-url-limited": {
+   "cloud": "aws",
+   "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html",
+   "page": "Download and upload objects with presigned URLs - Amazon Simple Storage Service",
+   "sentence": "The capabilities of a presigned URL are limited by the permissions of the user who created it.",
+   "about": "presigned URLs",
+   "read": "2026-12-03"
+  },
+  "aws-s3-presigned-url-credentials": {
+   "cloud": "aws",
+   "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html",
+   "page": "Download and upload objects with presigned URLs - Amazon Simple Storage Service",
+   "sentence": "The credentials used by the presigned URL are those of the AWS Identity and Access Management (IAM) principal who generated the URL.",
+   "about": "presigned URLs",
+   "read": "2026-12-03"
+  },
+  "aws-sts-access-denied": {
+   "cloud": "aws",
+   "url": "https://docs.aws.amazon.com/STS/latest/APIReference/CommonErrors.html",
+   "page": "Common Error Types - AWS Security Token Service",
+   "sentence": "AccessDeniedException You don't have permission to perform this action. Verify that your IAM policy includes the required permissions. HTTP Status Code: 403",
+   "about": "STS's common errors",
+   "read": "2026-12-03"
+  },
+  "aws-lambda-access-denied": {
+   "cloud": "aws",
+   "url": "https://docs.aws.amazon.com/lambda/latest/api/CommonErrors.html",
+   "page": "Common Error Types - AWS Lambda",
+   "sentence": "AccessDeniedException You don't have permission to perform this action. Verify that your IAM policy includes the required permissions. HTTP Status Code: 403",
+   "about": "Lambda's common errors",
+   "read": "2026-12-03"
+  },
+  "aws-secretsmanager-access-denied": {
+   "cloud": "aws",
+   "url": "https://docs.aws.amazon.com/secretsmanager/latest/apireference/CommonErrors.html",
+   "page": "Common Errors - AWS Secrets Manager",
+   "sentence": "AccessDeniedException You do not have sufficient access to perform this action. HTTP Status Code: 400",
+   "about": "Secrets Manager's common errors",
+   "read": "2026-12-03"
+  },
+  "aws-sqs-access-denied": {
+   "cloud": "aws",
+   "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/CommonErrors.html",
+   "page": "Common Errors - Amazon Simple Queue Service",
+   "sentence": "AccessDeniedException You do not have sufficient access to perform this action. HTTP Status Code: 400",
+   "about": "SQS's common errors",
+   "read": "2026-12-03"
   }
  },
  "owed": {

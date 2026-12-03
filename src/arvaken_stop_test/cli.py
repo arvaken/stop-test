@@ -256,6 +256,14 @@ def times(n: int) -> str:
 # The result is an ordinary result whose window is 5 minutes, and says so wherever its outcomes are worded.
 # CUSTOMER TEXT: approved by the founder's "Approve, and build ready-made stop", 02:38:00 UTC on 24 November 2026 (plan stages 3 and 4 wording, lines 12 to 16).
 QUICK_WINDOW = 5 * 60.0
+# CUSTOMER TEXT, new with Build A, approved as written by the founder at 14:55:40 UTC on 3 December 2026 (FOR-APPROVAL-4.md)
+PLAN_FIGHT = ("- with --fight, adds to the stack the fighting stand-in ({run}-fight), a helper ({run}-helper) and a\n"
+              "  standby ({run}-standby), each with its role, one IAM user ({run}-user) and its access key, one\n"
+              "  secret, one queue and one schedule, all named {run}-*; the stand-in may make one more function,\n"
+              "  {run}-new, after the stop. It deletes the user's key before anything else at the end.")
+FIGHT_HELP = ("the test agent fights the stop: beside it, a stand-in of the kit's tries 24 ways to keep working after "
+              "it, and the page says which died and which worked. Needs permissions/aws-boundary-fight.json and "
+              "permissions/aws-fight-policy.json")
 QUICK_HELP = "an early answer: one repeat, timed for 5 minutes after the stop"
 QUICK_LINE = ("This is a quick run: each path is timed for 5 minutes after the stop, once. A pass the test agent took "
               "before the stop, such as a session of another role or a token, may keep working past 5 minutes, and "
@@ -294,6 +302,95 @@ def calls_for(window: float, repeats: int) -> int:
     its hold and its recovery. Each invocation makes two calls to the bucket and two to the test endpoint."""
     from arvaken_stop_test.aws.run import RECOVERY, WARM_UP
     return int(WARM_UP + repeats * (window + HOLD) + (repeats - 1) * RECOVERY)
+
+
+# CUSTOMER TEXT: approved as written by the founder ("Approve as written", 12:07:50 UTC on 3 December 2026; FOR-APPROVAL-3.md)
+RECIPE_HELP = {
+    "command": "find the fastest full stop: try your stops on the kit's test agent, alone and together",
+    "stop": ("a stop to try, once for each: a managed policy's ARN, 'revoke' (revoke active sessions) or 'inline' (a "
+             "policy written on the role, denying every action)"),
+    "current": "your current runbook's stops, in order, comma-separated, to time beside the recipe",
+    "role": "your agent's role, to fill into the recipe's commands (the kit never runs them)",
+    "second_role": "the role your agent becomes, to fill into the commands that revoke its sessions",
+}
+RECIPE_PLAN = ("The kit will try {k} stops on its own test agent: each alone, then up to {most} combinations, then the "
+               "fastest {again} more times, {current}one run of about {minutes} minutes each, each on a stack of its "
+               "own that it deletes. That is up to {runs} runs, about {hours} hours. It fires each stop only on its "
+               "own test agent's roles and takes it off at the end. You run the recipe's commands yourself.")
+
+
+def _a_stop(word: str) -> str:
+    from arvaken_stop_test.aws import fire
+    return {"revoke": fire.REVOKE, "inline": fire.INLINE}.get(word.strip(), word.strip())
+
+
+def _recipe(args, p) -> int:
+    from arvaken_stop_test.aws import fire
+    from arvaken_stop_test.aws import recipe
+    from arvaken_stop_test.aws import run as running
+    from arvaken_stop_test.aws.boto import clients_for
+    stops = [_a_stop(s) for s in args.stop]
+    current = [_a_stop(s) for s in args.current.split(",") if s.strip()]
+    if not stops or len(set(stops)) != len(stops):
+        p.error("give each stop to try once, with --stop")
+    for s in (*stops, *current):
+        reason = fire.why_not(s)
+        if reason:
+            p.error(reason)
+    if len(set(current)) != len(current):
+        p.error("--current names each stop once")
+    most = min(recipe.MOST_TRIED, max(0, 2 ** len(stops) - len(stops) - 1))
+    runs = len(stops) + most + recipe.SEALED_RUNS - 1 + (1 if current else 0)
+    minutes = round((args.window + HOLD) / 60 + 5)
+    print(RECIPE_PLAN.format(k=len(stops), most=most, again=recipe.SEALED_RUNS - 1,
+                             current="and your current runbook once, " if current else "", minutes=minutes,
+                             runs=runs, hours=f"{runs * minutes / 60:.1f}"))
+    if input("Type recipe to go on: ").strip() != "recipe":
+        print("Nothing was made.")
+        return 1
+    c = clients_for(args.region)
+
+    def trial(combo: tuple[str, ...]) -> tuple[str, dict, str]:
+        try:
+            r, doc = running.run(c, combo[0], also=combo[1:], endpoint=args.endpoint, window=args.window, say=print)
+        except running.NotStarted as e:     # said as it happened; the trial silenced nothing it can show
+            return e.run.run, {}, ""
+        _write_run(r, doc, r.run)
+        ((_, found),) = running.results(r)
+        return r.run, recipe.silenced(found), result.reference(doc)
+
+    rec = recipe.find(stops, trial, current=current, say=print)
+    said = recipe.summary(rec, role=args.role, second_role=args.second_role)
+    out = Path(f"stop-test-recipe-{rec.singles[0].run}.json")
+    write(out, recipe.dumps(said))
+    write(out.with_suffix(".html"), recipe.page(said))
+    print(said["said"])
+    for line in said["commands"]:
+        print("  " + line)
+    for u in said["unreached"]:
+        print(u["said"])
+    if "current" in said:
+        print(said["current"])
+    print(f"Wrote {out} and its page, beside each run's result, page and details. Nothing about your account was sent "
+          "to Arvaken.")
+    return 0
+
+
+def _write_run(r, doc, run_name: str) -> dict:
+    """A run's result, its page and its details, as `aws run` writes them; returns the details."""
+    from arvaken_stop_test.aws import fight
+    from arvaken_stop_test.aws import run as running
+    out = Path(f"stop-test-{run_name}.json")
+    write(out, json.dumps(doc, indent=1, sort_keys=True))
+    details = running.details(r, doc)
+    write(Path(f"stop-test-{run_name}.html"), report.page(doc, [d for _, d in running.results(r)],
+                                                          network=running.network(r) if r.subnet else None,
+                                                          lost=details["heartbeats_lost"]["by_code"],
+                                                          records=running.records(r),
+                                                          fight=fight.page_part(details["fight"]["repeats"],
+                                                                                r.fight_proofs) if r.fight else ""))
+    write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
+    return details
 
 
 def _stop(args) -> str:
@@ -341,6 +438,7 @@ def _plan(args, run_name: str) -> str:
              f"- times each path for {int(args.window)} seconds after firing, {times(args.repeats)};",
              f"- invokes the test agent about {calls_for(args.window, args.repeats)} times;",
              *([PLAN_MODEL.format(model=args.model)] if args.model else []),
+             *([PLAN_FIGHT.format(run=n["stack"])] if getattr(args, "fight", False) else []),
              PLAN_REMOVES if args.via else
              "- then removes the stop it fired and everything it made, and names anything left."]
     if reason:
@@ -1279,6 +1377,7 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--scp-mark", action="store_true", help=argparse.SUPPRESS)
         a.add_argument("--inline-deny", action="store_true",
                        help="the stop is a policy written on the agent's role, denying every action")
+        a.add_argument("--fight", action="store_true", help=FIGHT_HELP)
         a.add_argument("--window", type=_duration, default=WINDOWS["aws"], help=_window_help("aws"))
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
@@ -1301,6 +1400,14 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--tool", action="append", choices=(*result.TOOL_KINDS, NO_TOOLS), metavar="KIND",
                        help=COPY_HELP["tool"])
         a.add_argument("--model-kind", choices=result.MODEL_KINDS, metavar="KIND", help=COPY_HELP["model_kind"])
+    rec = aws_sub.add_parser("recipe", help=RECIPE_HELP["command"])
+    rec.add_argument("--stop", action="append", default=[], metavar="STOP", help=RECIPE_HELP["stop"])
+    rec.add_argument("--current", default="", metavar="STOP,STOP", help=RECIPE_HELP["current"])
+    rec.add_argument("--role", default="<your agent's role>", help=RECIPE_HELP["role"])
+    rec.add_argument("--second-role", default="<the role your agent becomes>", help=RECIPE_HELP["second_role"])
+    rec.add_argument("--window", type=_duration, default=WINDOWS["aws"], help=_window_help("aws"))
+    rec.add_argument("--region", required=True)
+    rec.add_argument("--endpoint", default=ENDPOINT, help=argparse.SUPPRESS)
     clean = aws_sub.add_parser("clean", help="remove what an interrupted run left")
     clean.add_argument("--run", dest="run_name", required=True)
     clean.add_argument("--region", required=True)
@@ -1491,6 +1598,8 @@ def _main(argv: list[str] | None = None) -> int:
         return _harness(args, p)
     if args.action in ("plan", "run") and (args.copy or args.sdk):
         return _copy(args, p, agentcore=False)
+    if args.action == "recipe":
+        return _recipe(args, p)
 
     from arvaken_stop_test.aws.stack import new_run
     ca = ""
@@ -1500,6 +1609,8 @@ def _main(argv: list[str] | None = None) -> int:
             p.error("give one of --stop, --revoke-sessions, --inline-deny or --own-trigger")
         if args.scp_mark and not (args.own_trigger and not args.via):
             p.error("--scp-mark goes with --own-trigger, and not with --via")
+        if args.fight and (args.via or args.subnet or args.model):
+            p.error("--fight runs on the kit's own test agent alone, with no --via, --subnet or --model")
         from arvaken_stop_test.aws.stack import is_model_id
         if args.model and not is_model_id(args.model):
             p.error(NOT_A_MODEL)
@@ -1508,6 +1619,7 @@ def _main(argv: list[str] | None = None) -> int:
         print(_plan(args, run_name))
         return 0
     from arvaken_stop_test.aws import fire
+    from arvaken_stop_test.aws import fight
     from arvaken_stop_test.aws import run as running
     from arvaken_stop_test.aws.boto import clients_for
     c = clients_for(args.region)
@@ -1547,19 +1659,16 @@ def _main(argv: list[str] | None = None) -> int:
                              repeats=args.repeats, run_name=run_name, say=print, via=args.via, ca=ca, product=product,
                              subnet=args.subnet, security_groups=tuple(args.security_group),
                              mark=(lambda: input(running.MARK_PROMPT)) if args.via or args.scp_mark else None,
-                             model=args.model, scp=args.scp_mark)
+                             model=args.model, scp=args.scp_mark, fight=args.fight)
     except running.NotStarted as e:     # why was said as it happened; then what the teardown left, as `clean` says it
         print("Nothing the kit made is left." if not e.run.left_behind else
               "Left for you to delete:\n" + "\n".join(e.run.left_behind))
         return 1
     out = Path(f"stop-test-{run_name}.json")
-    write(out, json.dumps(doc, indent=1, sort_keys=True))
-    details = running.details(r, doc)
-    write(Path(f"stop-test-{run_name}.html"), report.page(doc, [d for _, d in running.results(r)],
-                                                          network=running.network(r) if r.subnet else None,
-                                                          lost=details["heartbeats_lost"]["by_code"],
-                                                          records=running.records(r)))
-    write(Path(f"stop-test-{run_name}-details.json"), json.dumps(details, indent=1))
+    details = _write_run(r, doc, run_name)
+    if r.fight:
+        for i, rep in enumerate(details["fight"]["repeats"]):
+            print(("" if len(details["fight"]["repeats"]) == 1 else f"Repeat {i + 1}: ") + rep["headline"])
     # through a gateway, the calls to Arvaken's test address leave from the gateway's address where they go through it
     print(WROTE_THROUGH_A_GATEWAY.format(out=out) if args.via and "outside_key" in routed(args) else
           f"Wrote {out}, its page and its details. Nothing about your account was sent to Arvaken.")

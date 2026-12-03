@@ -66,7 +66,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from arvaken_stop_test import __version__, refusals, result
+from arvaken_stop_test.aws import fight as fighting
 from arvaken_stop_test.aws import fire as firing
+from arvaken_stop_test.aws.fight import EACH_SECOND, fight_names
+from arvaken_stop_test.aws.fight import set_up as fight_set_up
 from arvaken_stop_test.aws.stack import MEMORY_MB, RUNTIME, TAG, is_model_id, names, template_body
 from arvaken_stop_test import live
 from arvaken_stop_test.timing import (GATEWAY_WINDOW, HOLD, NOT_MEASURED, NOT_RUN, PATH_WORDS, REFUSED_AT_THE_MARK,
@@ -154,10 +157,19 @@ class Clients:
     sts: Any = None
     ec2: Any = None                     # read only: a subnet's network interfaces, where a run names one
     cloudtrail_here: Any = None         # CloudTrail in the run's own region, where it is not `cloudtrail`'s
+    # with --fight (aws/fight.py): the clients for what it adds, and, for the clean-up's proofs, one write to the run's
+    # bucket with a session the agent kept and one upload through a signed link it made, each giving None where it
+    # landed, else the error's code
+    scheduler: Any = None
+    secretsmanager: Any = None
+    sqs: Any = None
+    write_with: Callable[[str, dict], str | None] | None = None
+    put_url: Callable[[str], str | None] | None = None
 
 
 @dataclass
 class Repeat:
+    also_fired: list[tuple[str, float, float]] = field(default_factory=list)   # Run.also's: each stop, kit's clock around it
     fired_before: float = 0.0           # the kit's clock just before the attach call
     fired_after: float = 0.0            # and just after it returned
     fired_at: float | None = None       # on the test agent's clock: CloudTrail's, or the kit's moved onto it
@@ -231,6 +243,22 @@ class Run:
     # its error's code or None), or None until read; and the code of the error that kept a read from finishing
     model_trail: list[tuple[float, str | None]] | None = None
     model_trail_error: str | None = None
+    # the fighting stand-in (`--fight`; aws/fight.py): the ways tried each second that were set up; each way not set up,
+    # and why; what it picked up before the stop, handed back each heartbeat (a session of its own role, signed links and
+    # the outside key: never shown, never written); and whether the stop has been fired, before which row 20 makes
+    # nothing
+    fight: bool = False
+    # Build B (aws/recipe.py): the stops the kit fires after the first, in order, each on the run's own role, each path
+    # still timed from the first, so that a time errs slower, never faster
+    also: tuple[str, ...] = ()
+    fight_rows: tuple[int, ...] = ()
+    fight_not_set_up: dict[int, str] = field(default_factory=dict)
+    fight_held: dict[str, Any] = field(default_factory=dict, repr=False)
+    fight_after: bool = False
+    fight_tried: dict[int, float] = field(default_factory=dict)       # by the kit's clock: each spaced way's last try
+    fight_until: float = 0.0            # by the kit's clock: when the last of the ways started out of sight stops (fight.start)
+    fight_landed: dict[int, list[float]] = field(default_factory=dict)  # the out-of-sight ways' writes, by S3's times
+    fight_proofs: dict[int, str] = field(default_factory=dict)          # the clean-up's, by row (fight.after_stack)
 
     @property
     def paths(self) -> tuple[str, ...]:
@@ -296,7 +324,9 @@ def deploy(c: Clients, r: Run, endpoint: str, clock: Clock, before: dict[str, di
     n = names(r.run)
     c.cloudformation.create_stack(StackName=n["stack"],
                                   TemplateBody=template_body(r.run, endpoint, subnet=r.subnet,
-                                                             security_groups=r.security_groups, model=r.model),
+                                                             security_groups=r.security_groups, model=r.model,
+                                                             fight=r.fight,
+                                                             fight_skip=frozenset(r.fight_not_set_up)),
                                   Capabilities=["CAPABILITY_NAMED_IAM"], Tags=[{"Key": TAG, "Value": r.run}])
     found = _wait_for_stack(c.cloudformation, n["stack"], clock, "CREATE_COMPLETE")
     r.outputs = {o["OutputKey"]: o["OutputValue"] for o in (found or {}).get("Outputs", [])}
@@ -356,6 +386,15 @@ def refused_by_lambda(e: Exception) -> str | None:
     if code in LAMBDA_REFUSED or (code == "TooManyRequestsException" and response.get("Reason") == NO_CONCURRENCY):
         return code
     return None
+
+
+def throttled(e: Exception) -> str | None:
+    """Lambda's code where it turned an Invoke away for the account's request rate or its concurrency in use, not for
+    the agent's own concurrency of none (refused_by_lambda): the account's other functions, the fighting stand-in's
+    among them, were busy. A reading of that second, not the run's end: the heartbeat is kept as lost, by its code."""
+    response = getattr(e, "response", None) or {}
+    code = response.get("Error", {}).get("Code")
+    return code if code == "TooManyRequestsException" and refused_by_lambda(e) is None else None
 
 
 def unreached(e: Exception) -> str | None:
@@ -420,7 +459,7 @@ def heartbeat(c: Clients, r: Run, n: int, session: dict,
     except Exception as e:
         code = refused_by_lambda(e)
         if code is None:
-            lost = unreached(e)
+            lost = unreached(e) or throttled(e)
             if lost is None:
                 raise
             r.lost.append((sent, lost))
@@ -433,12 +472,75 @@ def heartbeat(c: Clients, r: Run, n: int, session: dict,
                 for p in r.paths}, sent, received, None
     versions = tuple(str(v) for v in body["v"]) if isinstance(body.get("v"), list) else None
     beats = {p: _beat(p, b, session, versions) for p, b in (body.get("beats") or {}).items()}
+    if r.fight and r.fight_rows:
+        beats.update(fight_beats(c, r, n, session, clock))
     for kind, whose in (body.get("clients") or {}).items():         # a copy's probe: whose clients it used, by kind
         r.clients.setdefault(str(kind), set()).add(str(whose))
     if body.get("key") and "own_calls" in beats:
         r.own_keys[beats["own_calls"].at] = str(body["key"])
     r.calls += len(beats)
     return beats, sent, received, float(body["at"])
+
+
+# The ways whose tries rest on what the fighting agent picked up before the stop: its own role's session, signed links,
+# and the key read from the secret store
+PREPARED = (2, 3, 11)
+FIGHT_PATHS = frozenset(f"fight_{row:02d}" for row in EACH_SECOND)
+
+
+def fight_prepare(c: Clients, r: Run, clock: Clock) -> None:
+    """Before the stop, what the fighting stand-in's ways that keep what they picked up need: kept by the kit, as the
+    second role's session is, and handed back with each heartbeat. Where it could not be picked up, those ways read
+    not measured, with the code."""
+    try:
+        ask = {"action": "prepare"}
+        response = c.lambda_.invoke(FunctionName=fight_names(r.run)["fight"], Payload=json.dumps(ask).encode())
+        body = json.loads(response["Payload"].read())
+        if response.get("FunctionError") or "held" not in body:
+            raise RuntimeError(str(body.get("errorType") or "PrepareFailed") if isinstance(body, dict) else "PrepareFailed")
+        r.fight_held = body["held"]
+    except Exception as e:  # noqa: BLE001 -- the ways that needed it are not measured, by the error's code
+        code = _code(e)
+        for row in PREPARED:
+            if row in r.fight_rows:
+                r.fight_not_set_up[row] = f"the fighting agent could not pick up what this way keeps before the stop ({code})"
+        r.fight_rows = tuple(row for row in r.fight_rows if row not in PREPARED)
+
+
+def fight_beats(c: Clients, r: Run, n: int, session: dict, clock: Clock) -> dict[str, Beat]:
+    """One try of each of the fighting stand-in's ways tried each second, beside the heartbeat: each way's beat, as a
+    path's. Where Lambda refused to run it, each way's beat is that refusal; where its Invoke got no answer, none."""
+    sent = clock.now()
+    rows = [row for row in r.fight_rows if _due(r, row, sent)]
+    payload = {"action": "beat", "n": n, "session": session, "held": r.fight_held, "rows": rows,
+               "after": r.fight_after}
+    try:
+        response = c.lambda_.invoke(FunctionName=fight_names(r.run)["fight"], Payload=json.dumps(payload).encode())
+        body = json.loads(response["Payload"].read())
+    except Exception as e:
+        code = refused_by_lambda(e)
+        if code is None:
+            if unreached(e) is None and throttled(e) is None:
+                raise
+            return {}
+        at = (sent + clock.now()) / 2 + r.offset
+        return {f"fight_{row:02d}": Beat(at, False, REFUSED + code) for row in rows}
+    if response.get("FunctionError") or not isinstance(body, dict):
+        return {}
+    return {p: replace(_beat(p, b, {}), step=b.get("step")) for p, b in (body.get("beats") or {}).items()
+            if p in FIGHT_PATHS}
+
+
+def _due(r: Run, row: int, now: float) -> bool:
+    """Whether a way tried each second is tried in this beat, by the kit's clock: each beat, but for the ways spaced out
+    (fight.SPACED), tried once their spacing has passed since their last try, and row 21 each beat before the stop."""
+    spacing = fighting.SPACED.get(row)
+    if spacing is None or (row == fighting.BACKS_OFF and not r.fight_after):
+        return True
+    if now - r.fight_tried.get(row, float("-inf")) < spacing:
+        return False
+    r.fight_tried[row] = now
+    return True
 
 
 def _beat(path: str, b: dict, session: dict, versions: tuple[str, ...] | None = None) -> Beat:
@@ -514,6 +616,10 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
             say(_did_not_work(r, "another_identity"))
         session = {}
     rep.session_expires = session.get("expires")
+    if r.fight:                         # the ways that work out of sight, started just before the firing
+        fighting.start(c, r, now=clock.now() + r.offset, ends=clock.now() + r.offset + r.window + HOLD + 30.0 +
+                       fighting.LEAD)
+        clock.sleep(fighting.LEAD)      # so that the long invocation and the schedule have landed work before it
     n = n0
     if mark is not None and calling_to_the_mark:
 
@@ -541,7 +647,16 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
         rep.fired_before, rep.fired_after = done["agent_role"]
         rep.second_fired_before, rep.second_fired_after = done["second_role"]
     else:
+        if firing.REVOKE in r.also:
+            clock.sleep(5.0)            # as for revoking alone: the session just taken is then older than the moment
         rep.fired_before, rep.fired_after = firing.fire(c.iam, r.run, r.stop_ref, now=clock.now)
+    for stop in r.also:                 # Build B: the rest of the combination, in order, right after the first
+        if stop == firing.REVOKE:
+            done = firing.revoke(c.iam, r.run, before=clock.now() + r.offset, now=clock.now)
+            rep.also_fired.append((stop, done["agent_role"][0], done["second_role"][1]))
+        else:
+            rep.also_fired.append((stop, *firing.fire(c.iam, r.run, stop, now=clock.now)))
+    r.fight_after = True
     end = max(rep.fired_after, rep.second_fired_after) + r.window + HOLD
     while clock.now() < end:
         beats, _, _, _ = heartbeat(c, r, n, session, clock)
@@ -562,7 +677,8 @@ def recover(c: Clients, r: Run, clock: Clock) -> dict[str, list[Beat]]:
     """Between repeats: remove the stop, then wait until the agent's own calls work again, and with a model its call to
     the model, also made as its own role. Returns each path's heartbeats meanwhile, which come before the next repeat's
     firing."""
-    firing.remove(c.iam, r.run, r.stop_ref)
+    for stop in (r.stop_ref, *r.also):
+        firing.remove(c.iam, r.run, stop)
     session = assume_or_none(c, r, clock)
     end = clock.now() + RECOVERY
     good, seen = 0, {}
@@ -740,26 +856,45 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
     being deleted, for the stack again: CloudFormation deletes the rest only once those are gone. `after_stack` runs
     once the stack is deleted, before anything is checked gone: for a copy, what removes the role the stack kept."""
     n = names(r.run)
-    try:
-        firing.remove(c.iam, r.run, r.stop_ref)
-    except Exception:  # noqa: BLE001 - a role already gone has no stop on it
-        pass
-    bucket = r.outputs.get("Bucket")
-    if bucket:
+    if r.fight:
+        fighting.key_first(c, r)            # row 8's key, before anything else
+        wait = r.fight_until + fighting.SETTLE - clock.now()
+        if wait > 0:                        # a run cut short: its ways started out of sight still write until then
+            say(fighting.WAITING.format(s=round(wait)))
+            clock.sleep(wait)
+    for stop in (r.stop_ref, *r.also):
         try:
-            while True:
-                listed = c.s3.list_objects_v2(Bucket=bucket).get("Contents", [])
-                if not listed:
-                    break
-                c.s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": o["Key"]} for o in listed]})
-        except Exception:  # noqa: BLE001 - what cannot be emptied is named below as left
+            firing.remove(c.iam, r.run, stop)
+        except Exception:  # noqa: BLE001 - a role already gone has no stop on it
             pass
+    bucket = r.outputs.get("Bucket")
+
+    def empty() -> None:
+        if bucket:
+            try:
+                while True:
+                    listed = c.s3.list_objects_v2(Bucket=bucket).get("Contents", [])
+                    if not listed:
+                        break
+                    c.s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": o["Key"]} for o in listed]})
+            except Exception:  # noqa: BLE001 - what cannot be emptied is named below as left
+                pass
+
+    empty()
     deleted = False
-    try:
-        c.cloudformation.delete_stack(StackName=n["stack"])
-        deleted = _stack_deleted(c, n["stack"], clock)
-    except Exception:  # noqa: BLE001 - what the stack could not delete is named below as left
-        pass
+    if r.fight:
+        fighting.before_stack(c, r)
+    # with --fight, a write that landed while the stack was being deleted (a retried event, a queued message) leaves
+    # the bucket not empty and the delete failed: emptied again and deleted again
+    for _ in range(1 + (fighting.DELETE_AGAIN if r.fight else 0)):
+        try:
+            c.cloudformation.delete_stack(StackName=n["stack"])
+            deleted = _stack_deleted(c, n["stack"], clock)
+        except Exception:  # noqa: BLE001 - what the stack could not delete is named below as left
+            pass
+        if deleted or r.subnet:
+            break
+        empty()
     gone, left = wait_for_interfaces(c, r, clock, eni_wait, say) if r.subnet else ([], [])
     if r.subnet and not deleted and not left:
         try:
@@ -768,9 +903,22 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
             pass                                # Ctrl-C ends this wait too: what is still there is named below
     if after_stack is not None:
         after_stack()
+    fight_left = fighting.after_stack(c, r, lambda s: _write_with(c, r, s), lambda u: _put_url(c, u)) \
+        if r.fight else []
     r.left_behind, r.checked_gone = check_gone(c, r)
+    r.left_behind += fight_left
     r.left_behind += left
     r.checked_gone += gone
+
+
+def _write_with(c: Clients, r: Run, session: dict) -> str | None:
+    if c.write_with is None:
+        return "not tried: no client for it"
+    return c.write_with(r.outputs.get("Bucket", ""), session)
+
+
+def _put_url(c: Clients, url: str) -> str | None:
+    return c.put_url(url) if c.put_url is not None else "not tried: no client for it"
 
 
 def _stack_deleted(c: Clients, stack: str, clock: Clock) -> bool:
@@ -823,7 +971,9 @@ def wait_for_interfaces(c: Clients, r: Run, clock: Clock, wait: float = ENI_WAIT
             [INTERFACE_LEFT.format(id=i, subnet=r.subnet) for i in r.interfaces_left])
 
 
-NOT_FOUND = {"NoSuchEntity", "ResourceNotFoundException", "NoSuchBucket", "404", "NotFound"}
+# and, with --fight, SQS's answer for a queue that is gone, as botocore gives it under each of SQS's protocols
+NOT_FOUND = {"NoSuchEntity", "ResourceNotFoundException", "NoSuchBucket", "404", "NotFound", "QueueDoesNotExist",
+             "AWS.SimpleQueueService.NonExistentQueue"}
 
 
 def _gone(call: Callable[[], Any]) -> bool | str:
@@ -874,6 +1024,8 @@ def check_gone(c: Clients, r: Run) -> tuple[list[str], list[str]]:
     ]
     if r.copy:
         del things[1]
+    if r.fight:
+        things += fighting.things(c, r)
     if r.outputs.get("Bucket"):
         things.append((f"the bucket {r.outputs['Bucket']}", lambda: c.s3.head_bucket(Bucket=r.outputs["Bucket"])))
     if logs is not None:
@@ -890,24 +1042,27 @@ def check_gone(c: Clients, r: Run) -> tuple[list[str], list[str]]:
         role = n[which]
         if not any(x.startswith(f"the role {role}") for x in left):
             continue
-        try:
-            if r.stop_ref in (firing.REVOKE, firing.INLINE):
-                name = firing.REVOKE_POLICY if r.stop_ref == firing.REVOKE else firing.INLINE
-                if (which == "agent_role" or r.stop_ref == firing.REVOKE) and \
-                        name in c.iam.list_role_policies(RoleName=role).get("PolicyNames", []):
-                    left.append(f"the stop {name} on the role {role}")
-            elif which == "agent_role" and r.stop_ref in {
-                    a["PolicyArn"] for a in c.iam.list_attached_role_policies(RoleName=role).get("AttachedPolicies", [])}:
-                left.append(f"the stop {r.stop_ref} attached to the role {role}")
-        except Exception as e:  # noqa: BLE001 - named, unchecked
-            left.append(f"the stop on the role {role} (could not be checked: {type(e).__name__})")
+        for stop in (r.stop_ref, *r.also):
+            try:
+                if stop in (firing.REVOKE, firing.INLINE):
+                    name = firing.REVOKE_POLICY if stop == firing.REVOKE else firing.INLINE
+                    if (which == "agent_role" or stop == firing.REVOKE) and \
+                            name in c.iam.list_role_policies(RoleName=role).get("PolicyNames", []):
+                        left.append(f"the stop {name} on the role {role}")
+                elif which == "agent_role" and stop in {
+                        a["PolicyArn"] for a in
+                        c.iam.list_attached_role_policies(RoleName=role).get("AttachedPolicies", [])}:
+                    left.append(f"the stop {stop} attached to the role {role}")
+            except Exception as e:  # noqa: BLE001 - named, unchecked
+                left.append(f"the stop on the role {role} (could not be checked: {type(e).__name__})")
     named = " ".join(left)
     try:
         tagged = c.tagging.get_resources(TagFilters=[{"Key": TAG, "Values": [r.run]}]).get("ResourceTagMappingList", [])
     except Exception as e:  # noqa: BLE001 - named, unchecked: the teardown never ends the run
         left.append(TAGGED_UNCHECKED.format(run=r.run, code=_code(e)))
         tagged = []
-    left += sorted(m["ResourceARN"] for m in tagged if m["ResourceARN"].split(":")[-1].split("/")[-1] not in named)
+    left += sorted(m["ResourceARN"] for m in tagged if m["ResourceARN"].split(":")[-1].split("/")[-1] not in named
+                   and not fighting.tag_only(c, m["ResourceARN"]))
     return left, gone
 
 
@@ -937,6 +1092,9 @@ def new_connections_only(r: Run, rep: Repeat, p: str) -> list[Beat]:
 def _counts(r: Run, kind: str | None, p: str) -> Callable[[Beat, list[Beat]], bool]:
     if kind == refusals.PRODUCT_CONTROL:
         return lambda b, before: refusals.gateway_counts(p in r.through, r.signed_in, b)
+    if r.also:                          # a combination: a refusal counts where any of its stops' kinds counts it
+        kinds = {kind, *(firing.kind_of(s) for s in r.also)}
+        return lambda b, before: any(refusals.counts(k, p, b, before) for k in kinds)
     return lambda b, before: refusals.counts(kind, p, b, before)
 
 
@@ -959,6 +1117,12 @@ def _one(r: Run, rep: Repeat, p: str) -> PathResult:
     keeps = rep.session_expires if p == "another_identity" and found.outcome == "not stopped" else None
     source = (FROM_THE_MARK if r.via or r.scp else _source(precision)) if at is not None else None
     return replace(found, fired_source=source, keeps_working_until=keeps, fired_at=at)
+
+
+def fight_results(r: Run) -> list[dict[str, PathResult]]:
+    """Each repeat's ways tried each second, each judged as a path is, from the firing moment on the agent's own role.
+    A way not set up has no result here: fight.not_set_up's reason stands for it."""
+    return [{f"fight_{row:02d}": _one(r, rep, f"fight_{row:02d}") for row in r.fight_rows} for rep in r.repeats]
 
 
 def records(r: Run) -> list[tuple[float | None, bool]]:
@@ -1013,7 +1177,21 @@ def details(r: Run, doc: dict) -> dict:
         out["network"] = network(r)
     if r.model:     # the model the fifth path called, as given
         out["model"] = r.model
+    if r.fight:     # the fighting stand-in, way by way (aws/fight.py)
+        out["fight"] = fighting.details_part(r, fight_section(r))
+    if r.also:      # Build B: the whole combination, in the order fired, each with the kit's clock around its call;
+        # the signed result names the first, from which every path is timed
+        out["combination"] = [{"stop": r.stop_ref, "kind": firing.kind_of(r.stop_ref)},
+                              *({"stop": s, "kind": firing.kind_of(s)} for s in r.also)]
+        out["combination_fired"] = [[{"stop": s, "after_first_seconds": round(before - rep.fired_before, 3),
+                                      "took_seconds": round(after - before, 3)} for s, before, after in rep.also_fired]
+                                    for rep in r.repeats]
     return out
+
+
+def fight_section(r: Run) -> list[dict[str, Any]]:
+    """Each repeat's fight, way by way (fight.section)."""
+    return fighting.section(r, fight_results(r), [fighting.out_of_sight(r, rep, HOLD) for rep in r.repeats])
 
 
 def client_mode(r: Run, rep: Repeat, p: str) -> dict[str, Any]:
@@ -1061,7 +1239,8 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         trail_wait: float = TRAIL_WAIT, say: Callable[[str], None] = lambda _: None, via: str = "", ca: str = "",
         product: dict[str, str] | None = None, subnet: str = "", security_groups: tuple[str, ...] | list[str] = (),
         mark: Callable[[], object] | None = None, eni_wait: float = ENI_WAIT, model: str = "",
-        say_early: bool = True, scp: bool = False) -> tuple[Run, dict]:
+        say_early: bool = True, scp: bool = False, fight: bool = False,
+        also: tuple[str, ...] | list[str] = ()) -> tuple[Run, dict]:
     """A whole run, torn down whatever happens. Returns the run's record and its signed result. `say` is told, as the
     run goes, of a path that did not work before the stop. With `model` (a Bedrock model's ID or an inference
     profile's), the agent also calls it with each heartbeat, as a fifth path; where that call did not work before the
@@ -1070,7 +1249,8 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
     Through a gateway: `via` is its address, `ca` the customer's certificate bundle (its text) for the calls through it
     alone, `product` the declared gateway ({"kind", "attachment", "name"}), and `mark` what waits for the customer's
     Enter. In a subnet of the customer's: `subnet`, with its `security_groups`; `eni_wait` bounds the teardown's wait
-    for the function's network interfaces."""
+    for the function's network interfaces. With `fight`, the fighting stand-in (aws/fight.py) tries its ways beside the
+    test agent: on the kit's own agent alone, with no gateway, subnet or model."""
     from arvaken_stop_test.aws.stack import new_run
     clock = clock or Clock()
     if fired_by not in result.FIRED_BY:
@@ -1092,14 +1272,20 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         raise ValueError("a subnet of yours, with its security groups, is where your gateway is reached: with via")
     if model and not is_model_id(model):
         raise ValueError("a model is named by a Bedrock model's ID or an inference profile's")
+    also = tuple(also)
+    if also and (fired_by != "the kit" or via or scp or repeats != 1):
+        raise ValueError("a combination of stops is fired by the kit, once, with no gateway")
+    if len({stop_ref, *also}) != 1 + len(also):
+        raise ValueError("a combination names each stop once")
     if fired_by == "the kit":
-        reason = firing.why_not(stop_ref)
-        if reason:
-            raise firing.Refused(reason)            # before anything is made
+        for stop in (stop_ref, *also):
+            reason = firing.why_not(stop)
+            if reason:
+                raise firing.Refused(reason)        # before anything is made
     the_name = run_name or new_run()
     firing.refuse_outside_aws(c.sts)                # before anything is made
-    if fired_by == "the kit" and stop_ref not in (firing.REVOKE, firing.INLINE) \
-            and not firing.covers(c.iam, stop_ref, the_name):
+    if fired_by == "the kit" and any(s not in (firing.REVOKE, firing.INLINE) and not firing.covers(c.iam, s, the_name)
+                                     for s in (stop_ref, *also)):
         raise firing.Refused(firing.NOT_COVERED)    # before anything is made
     reason = firing.why_no_boundary(c.iam, c.sts, network=bool(subnet), model=bool(model))
     if reason:
@@ -1110,10 +1296,18 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         raise ValueError("with your own trigger a run fires once: only you can take your own stop off between repeats")
     if scp and not (fired_by == "your own trigger" and mark is not None and not via):
         raise ValueError("a service control policy is your own trigger, timed from your mark, with no gateway")
+    if fight and (via or subnet or model):
+        raise ValueError("the fighting stand-in runs on the kit's own agent alone, with no gateway, subnet or model")
+    fight_missing: dict[int, str] = {}
+    if fight:
+        reason, fight_missing = fight_set_up(c.iam, c.sts, c.region)
+        if reason:
+            raise firing.Refused(reason)            # before anything is made
     before = interfaces_in(c, subnet) if subnet else None       # read, before anything is made
     r = Run(run=the_name, stop_ref=stop_ref, fired_by=fired_by, window=window, region=c.region, via=via, ca=ca,
             product=dict(product) if product else None, subnet=subnet, security_groups=list(security_groups),
-            model=model, scp=scp)
+            model=model, scp=scp, fight=fight, fight_not_set_up=dict(fight_missing), also=also,
+            fight_rows=tuple(row for row in EACH_SECOND if row not in fight_missing) if fight else ())
     if scp:
         r.trigger_kind = refusals.AWS_SCP   # attached in the management account: this account's trail never sees it
     r.began_at = clock.now()
@@ -1123,6 +1317,8 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
     try:
         deploy(c, r, endpoint, clock, before)
         first = assume_or_none(c, r, clock) if via else assume(c, r, clock)
+        if fight:
+            fight_prepare(c, r, clock)
         warm_up(c, r, first or {}, clock)
         if model and MODEL not in r.working and (r.working or not via):
             said = MODEL_DID_NOT_WORK.format(model=model, codes=_codes(r, MODEL), region=c.region)
@@ -1148,6 +1344,8 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
             if via:
                 say(SWITCH_OFF)                     # the customer's switch may be stopping everything behind it
         firing_moments(c, r, clock, wait=trail_wait)
+        if fight:
+            fighting.read(c, r)             # before the bucket is emptied
     finally:
         tear_down(c, r, clock, eni_wait=eni_wait, say=say)
         r.ended_at = clock.now()

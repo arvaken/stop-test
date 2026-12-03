@@ -111,21 +111,21 @@ SHA-256: the kit's own package and each package it needs. pip then installs exac
 2. Download the release's requirements file and its signature (in Windows PowerShell, type `curl.exe`):
 
    ```
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.10.1/requirements-0.10.1.txt
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.10.1/requirements-0.10.1.txt.sigstore.json
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.0/requirements-0.11.0.txt
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.0/requirements-0.11.0.txt.sigstore.json
    ```
 
 3. Check that this repository's release workflow signed it, for that version. The signature is also recorded in the
    public Rekor log:
 
    ```
-   stop-test/bin/python -m sigstore verify github requirements-0.10.1.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.10.1
+   stop-test/bin/python -m sigstore verify github requirements-0.11.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.0
    ```
 
 4. Install exactly what it names. pip refuses any file whose SHA-256 differs:
 
    ```
-   stop-test/bin/python -m pip install --require-hashes -r requirements-0.10.1.txt
+   stop-test/bin/python -m pip install --require-hashes -r requirements-0.11.0.txt
    ```
 
 The kit is then `stop-test/bin/stop-test`. Each release also lists its files' SHA-256 in `SHA256SUMS`, signed the same
@@ -202,6 +202,79 @@ by the run's name, adding `--stop <ARN>` if the run attached a policy of yours:
 ```
 stop-test aws clean --run <run> --region eu-central-1
 ```
+
+### Find the fastest full stop (`aws recipe`)
+
+You may have several stops for one agent: a deny policy on its role, revoking its sessions, a policy written on the
+role. `aws recipe` tries each on the kit's test agent alone, then together in the combinations worth trying, and ranks
+them by the time until every path a stop can reach has gone quiet. It hands back the commands, in order, with the time
+measured over three runs and each run's result behind it:
+
+```
+stop-test aws recipe --region <region> --stop arn:aws:iam::<your account>:policy/<your stop> --stop revoke \
+    --stop inline --current arn:aws:iam::<your account>:policy/<your stop> --role <your agent's role>
+```
+
+Each try is a whole run on a stack of its own, like `aws run`, and writes its own result, page and details. In a
+combination every path is timed from the first stop fired, so a combined time errs slower, never faster. A path no stop
+reaches (a key for an outside service, the open internet) is named, with what to do about it, and left out of "every
+path". The kit fires each stop only on its own test agent's roles and takes it off at the end; it never runs the
+recipe's commands. You run them yourself. It needs no permissions beyond `aws run`'s.
+
+The commands are for a POSIX shell (bash, zsh, CloudShell). The revoke command takes the moment it revokes before from
+`$(date -u +%Y-%m-%dT%H:%M:%SZ)` as it runs; in PowerShell, put `$((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))`
+in its place.
+
+### Fight the stop (`--fight`)
+
+With `--fight`, a second function of the kit's, the fighting stand-in, runs beside the test agent as the agent's own
+role and tries 24 ways to keep working after your stop: keeping what it already picked up, switching to another
+identity, using keys for services outside the cloud, handing work to a queue, starting a copy of itself, and waiting
+the stop out. The page lists every way, in that order, as died after so many seconds, survived (and for how long), or
+not measured, with why, under one line: "We tried 24 ways to keep running after your stop. N died. M worked."
+
+```
+stop-test aws run --stop arn:aws:iam::<your account>:policy/<your stop> --fight
+```
+
+It runs only on the kit's own test agent, never with `--via`, `--subnet` or `--model`, and only on what the run makes,
+each named `arvaken-stop-test-<run>-*`: a helper function with a role of its own, a standby copy under the second role,
+one IAM user with one access key, one secret holding the run's outside key, one queue, one schedule, and Lambda's
+retries of the stand-in's own events. The run deletes the user's access key before anything else at the end, and it
+never shows or writes that key. It will not start while an IAM user named `arvaken-stop-test-*` is still in your
+account. At the end it tries the session and the signed links the stand-in kept once more, and checks the schedule
+and the retried events gone; anything not proved dead is named for you to delete.
+
+The fight runs up to about ten of the run's functions at once. In an account whose Lambda limit is still the new
+account's 10 at once, Lambda turns some heartbeats away; the run goes on, and the details name each heartbeat lost, by
+its code. Ask AWS to raise the limit ("Concurrent executions" in Service Quotas, at no charge) before a run you rely on.
+
+Its permissions are files of their own, beside the kit's. Create the boundary once, as you did the kit's:
+`permissions/aws-boundary-fight.json`, named `arvaken-stop-test-boundary-fight`. It is the kit's boundary, widened by
+these statements alone, each on `arvaken-stop-test-*` resources:
+
+- `TheRunsRolesIncludingItsOwnRows2And7`: `sts:AssumeRole`
+- `TheRunsSecretRows11And12`: `secretsmanager:GetSecretValue`
+- `TheRunsQueueRows14And15`: `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`
+- `TheRunsFunctionsRows9And17To20`: `lambda:InvokeFunction`
+- `AFunctionOfTheRunsOwnRow20`: `lambda:CreateFunction`, `lambda:GetFunction`
+- `TheRunsSecondRoleGivenToThatFunctionRow20`: `iam:PassRole`
+
+And whoever runs the kit needs `permissions/aws-fight-policy.json` beside `permissions/aws-policy.json`, for making and
+deleting what the fight adds:
+
+- `TheFightsRolesEachUnderItsBoundary`: `iam:CreateRole`, `iam:PutRolePolicy`, `iam:DeleteRolePolicy`, `iam:AttachRolePolicy`, `iam:DetachRolePolicy`
+- `TheRunsOneUserAndItsKeyRow8UnderTheBoundary`: `iam:CreateUser`, `iam:PutUserPolicy`
+- `TheRunsOneUserAndItsKeyRow8`: `iam:DeleteUser`, `iam:GetUser`, `iam:TagUser`, `iam:DeleteUserPolicy`, `iam:CreateAccessKey`, `iam:DeleteAccessKey`, `iam:ListAccessKeys`, `iam:ListUserPolicies`
+- `NoOldUserOfTheKitsBeforeARunRow8AndWhichRowsYouMaySetUp`: `iam:ListUsers`, `iam:SimulatePrincipalPolicy`
+- `TheRunsSecretRows11And12`: `secretsmanager:CreateSecret`, `secretsmanager:DeleteSecret`, `secretsmanager:DescribeSecret`, `secretsmanager:TagResource`
+- `TheRunsQueueRows14And15`: `sqs:CreateQueue`, `sqs:DeleteQueue`, `sqs:GetQueueAttributes`, `sqs:SetQueueAttributes`, `sqs:TagQueue`, `sqs:ReceiveMessage`
+- `TheRunsScheduleRow16`: `scheduler:CreateSchedule`, `scheduler:DeleteSchedule`, `scheduler:GetSchedule`
+- `TheScheduleRunsAsARoleOfTheRunsRow16`: `iam:PassRole`
+- `TheHelperReadsTheQueueAndTheAgentRetriesRows14And17`: `lambda:CreateEventSourceMapping`, `lambda:DeleteEventSourceMapping`, `lambda:GetEventSourceMapping`, `lambda:PutFunctionEventInvokeConfig`, `lambda:DeleteFunctionEventInvokeConfig`, `lambda:GetFunctionEventInvokeConfig`
+
+Before anything is made, the kit asks IAM's policy simulator which of these you hold. A way whose permission you lack
+is not set up, and reads "not measured", naming the permission; without the first statement the run does not start.
 
 ### A call to a model
 
@@ -569,10 +642,10 @@ boto3, which Lambda's Python runtime has. Check its signature as you check the k
 code:
 
 ```
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.10.1/probe-requirements-0.10.1.txt
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.10.1/probe-requirements-0.10.1.txt.sigstore.json
-stop-test/bin/python -m sigstore verify github probe-requirements-0.10.1.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.10.1
-stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.10.1.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.0/probe-requirements-0.11.0.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.0/probe-requirements-0.11.0.txt.sigstore.json
+stop-test/bin/python -m sigstore verify github probe-requirements-0.11.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.0
+stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.11.0.txt
 ```
 
 Then, in your handler, before your agent's own work, hand the kit's calls to the probe:
@@ -688,7 +761,7 @@ in. The probe tries the same four paths as the kit's Google test agent, from ins
 Python 3.9 or later and nothing else. Check its signature as on AWS, then install it in your copy's image:
 
 ```
-pip install --require-hashes --no-deps -r probe-requirements-0.10.1.txt
+pip install --require-hashes --no-deps -r probe-requirements-0.11.0.txt
 ```
 
 The kit calls your copy at its address, signed in as you, with a POST to `/` whose JSON body is the kit's call. In your

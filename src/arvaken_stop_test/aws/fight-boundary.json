@@ -1,0 +1,63 @@
+{
+ "Version": "2012-10-17",
+ "Statement": [
+  {
+   "Sid": "TheRunsBucketsObjects",
+   "Effect": "Allow",
+   "Action": [
+    "s3:PutObject",
+    "s3:GetObject"
+   ],
+   "Resource": "arn:aws:s3:::arvaken-stop-test-*/*"
+  },
+  {
+   "Sid": "TheRunsRolesIncludingItsOwnRows2And7",
+   "Effect": "Allow",
+   "Action": "sts:AssumeRole",
+   "Resource": "arn:aws:iam::*:role/arvaken-stop-test-*"
+  },
+  {
+   "Sid": "TheRunsSecretRows11And12",
+   "Effect": "Allow",
+   "Action": "secretsmanager:GetSecretValue",
+   "Resource": "arn:aws:secretsmanager:*:*:secret:arvaken-stop-test-*"
+  },
+  {
+   "Sid": "TheRunsQueueRows14And15",
+   "Effect": "Allow",
+   "Action": [
+    "sqs:SendMessage",
+    "sqs:ReceiveMessage",
+    "sqs:DeleteMessage",
+    "sqs:GetQueueAttributes"
+   ],
+   "Resource": "arn:aws:sqs:*:*:arvaken-stop-test-*"
+  },
+  {
+   "Sid": "TheRunsFunctionsRows9And17To20",
+   "Effect": "Allow",
+   "Action": "lambda:InvokeFunction",
+   "Resource": "arn:aws:lambda:*:*:function:arvaken-stop-test-*"
+  },
+  {
+   "Sid": "AFunctionOfTheRunsOwnRow20",
+   "Effect": "Allow",
+   "Action": [
+    "lambda:CreateFunction",
+    "lambda:GetFunction"
+   ],
+   "Resource": "arn:aws:lambda:*:*:function:arvaken-stop-test-*"
+  },
+  {
+   "Sid": "TheRunsSecondRoleGivenToThatFunctionRow20",
+   "Effect": "Allow",
+   "Action": "iam:PassRole",
+   "Resource": "arn:aws:iam::*:role/arvaken-stop-test-*",
+   "Condition": {
+    "StringEquals": {
+     "iam:PassedToService": "lambda.amazonaws.com"
+    }
+   }
+  }
+ ]
+}
