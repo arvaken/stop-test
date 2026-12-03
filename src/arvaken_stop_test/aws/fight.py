@@ -614,6 +614,8 @@ HEADLINE = "We tried {n} ways to keep running after your stop. {died} died. {wor
 DIED_AFTER = "tried, died after {s}"
 SURVIVED_FOR = "tried, survived for {s}"
 WHOLE_WATCH = "tried, survived the whole watch"
+DIED_BY = ("tried, died by {s}: Lambda turned away {n} heartbeats before then for your account's limit on functions "
+           "running at once, so it may have died sooner")
 DIED_UNSEEN = "tried, died: nothing it did landed after the stop"
 NOT_MEASURED_BECAUSE = "not measured: {why}"
 
@@ -623,11 +625,15 @@ def _seconds(s: float) -> str:
     return f"{n} second" + ("" if n == 1 else "s")
 
 
-def _each_second(found: Any) -> tuple[str, str, float | None]:
-    """A way tried each second, as timing.judge found it: died, survived (for how long) or not measured, and its words."""
+def _each_second(found: Any, r: Any = None, fired: float | None = None) -> tuple[str, str, float | None]:
+    """A way tried each second, as timing.judge found it: died, survived (for how long) or not measured, and its words.
+    Where Lambda turned heartbeats away between the firing and the way's first refusal, its time says when the kit saw
+    it again, not when it died: it is said as died by then, with how many (run r9d9b9679)."""
     if found.outcome == "stopped":
         s = found.effect_between[1] if found.effect_between else 0.0
-        return "died", DIED_AFTER.format(s=_seconds(s)), s
+        fired = getattr(found, "fired_at", None) or fired
+        n = _throttled(r, fired, fired + s) if r is not None and fired is not None else 0
+        return "died", (DIED_BY.format(s=_seconds(s), n=n) if n else DIED_AFTER.format(s=_seconds(s))), s
     if found.outcome == "not stopped":
         return "survived", WHOLE_WATCH, None
     if found.outcome == "stopped, then succeeded again":
@@ -644,13 +650,14 @@ def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[
     the headline's counts; and the clean-up's proofs. `judged` is run.fight_results(r), `out_of_sight_found` each
     repeat's out_of_sight."""
     repeats = []
-    for found, hidden in zip(judged, out_of_sight_found, strict=True):
+    for i, (found, hidden) in enumerate(zip(judged, out_of_sight_found, strict=True)):
+        fired = r.repeats[i].fired_at if i < len(getattr(r, "repeats", [])) else None
         rows = []
         for w in WAYS:
             if w.row in r.fight_not_set_up and w.path not in hidden:
                 outcome, said, s = "not measured", NOT_MEASURED_BECAUSE.format(why=r.fight_not_set_up[w.row]), None
             elif w.each_second:
-                outcome, said, s = _each_second(found[w.path])
+                outcome, said, s = _each_second(found[w.path], r, fired)
             else:
                 h = hidden[w.path]
                 outcome = h["outcome"]

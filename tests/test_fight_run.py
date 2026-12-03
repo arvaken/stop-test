@@ -603,3 +603,18 @@ def test_a_way_out_of_sight_with_nothing_landed_while_lambda_throttled_the_run_i
     # a heartbeat lost for no answer at all is not a throttle
     r.lost[-1] = (r.lost[-1][0], "ReadTimeoutError")
     assert fight.out_of_sight(r, rep, running.HOLD) == before
+
+
+def test_a_way_that_died_while_lambda_throttled_the_heartbeats_is_said_died_by_not_died_after():
+    # run r9d9b9679: 16 heartbeats turned away right after the firing put every death at 90 to 108 seconds
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = fight_run(aws, clock, fight=True)
+    rep = r.repeats[0]
+    (before,) = fight.section(r, running.fight_results(r), [fight.out_of_sight(r, rep, running.HOLD)])
+    row1 = next(w for w in before["ways"] if w["row"] == 1)
+    assert row1["said"].startswith("tried, died after")
+    r.lost.append((rep.fired_at - r.offset + 0.5, "TooManyRequestsException"))
+    (after,) = fight.section(r, running.fight_results(r), [fight.out_of_sight(r, rep, running.HOLD)])
+    row1 = next(w for w in after["ways"] if w["row"] == 1)
+    assert row1["outcome"] == "died" and row1["said"] == fight.DIED_BY.format(s=fight._seconds(row1["seconds"]), n=1)
