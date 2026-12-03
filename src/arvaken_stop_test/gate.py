@@ -57,7 +57,8 @@ SAID_BLOCKED = "The gate blocks this step (--on-no block). See the agent's card 
 SAID_WARNED = "The gate lets this step pass (--on-no warn). See the agent's card in your Arvaken app."
 SAID_WAITING = "This agent is not on your stop map yet. Waiting for your runner to read it..."
 
-# CUSTOMER TEXT, for the founder's approval before the release that carries it (Arvaken's 0233; D950): the help of
+# CUSTOMER TEXT, approved as written by the founder's "approve gate word" at 19:14:30 UTC on 3 December 2026
+# (P1-GATE-FOR-APPROVAL.md; Arvaken's 0233; D950): the help of
 # --change and --on-gap, and what the gate prints of a change. The what if's own lines come from the app, in the words
 # approved there.
 CHANGE_HELP = ("a file of the change you are about to make to a role's policies: the gate also says what it would do "
