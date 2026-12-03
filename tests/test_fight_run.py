@@ -44,6 +44,26 @@ class FightAWS(FakeAWS):
         self.deleted: list[str] = []                            # in the order the kit deleted them
         self.still_there: set[str] = set()                      # what the clean-up's checks find (a fault, in a test)
         self.proof_codes = {"write": "AccessDenied", "put": "AccessDenied"}
+        self.throttled: set[int] = set()                        # the heartbeats whose fight beat Lambda throttles
+        self.delete_fails = 0                                   # deletes that fail, a write having landed meanwhile
+        self.emptied = 0                                        # times the kit emptied the bucket
+        self.mappings: dict[str, str | None] = {}               # event source mappings by UUID: None where gone
+
+    def delete_stack(self, StackName):
+        if self.delete_fails:
+            self.delete_fails -= 1
+            self.stack["status"] = "DELETE_FAILED"
+            return
+        return super().delete_stack(StackName)
+
+    def delete_objects(self, Bucket, Delete):
+        self.emptied += 1
+        return super().delete_objects(Bucket, Delete)
+
+    def get_event_source_mapping(self, UUID):
+        if self.mappings.get(UUID, "there") is None:
+            raise ClientError("ResourceNotFoundException")
+        return {"UUID": UUID}
 
     def stopped_from_(self) -> float | None:
         times = [at + self.delay for at in self.attached.values()] + list(self.attach_calls and
@@ -159,6 +179,8 @@ class FightAWS(FakeAWS):
             row = {v: k for k, v in fight.STARTED.items()}[event["action"]]
             self.started[row] = (self.clock.now(), event)
             return {"StatusCode": 202}
+        if event.get("n") in self.throttled:
+            raise ClientError("TooManyRequestsException", "Rate Exceeded.")
         self.clock.t += 0.05
         at = self.clock.now() + self.skew
         if event["action"] == "prepare":
@@ -496,3 +518,58 @@ def test_the_plan_names_what_the_fight_adds():
     plan = cli.PLAN_FIGHT.format(run=f"arvaken-stop-test-{RUN}")
     assert f"arvaken-stop-test-{RUN}-user" in plan and "deletes the user's key before anything else" in plan
     assert "PLAN_FIGHT" in open(cli.__file__, encoding="utf-8").read().split("def _plan(")[1].split("def routed(")[0]
+
+
+# -- what the second live run (install-test rd1e20f8e) showed --------------------------------------------------------
+
+def test_a_throttled_heartbeat_is_kept_as_lost_and_the_run_goes_on():
+    clock = Clock()
+    aws = FightAWS(clock)
+    aws.lose = {7: ClientError("TooManyRequestsException", "Rate Exceeded.")}
+    aws.throttled = {8, 9}
+    r, doc = fight_run(aws, clock, fight=True)
+    assert [code for _, code in r.lost] == ["TooManyRequestsException"]
+    assert r.repeats and not r.left_behind
+    assert running.fight_results(r)
+    # Lambda's refusal for the agent's own concurrency of none is still a refusal, not a throttle
+    assert running.throttled(ClientError("TooManyRequestsException", Reason=running.NO_CONCURRENCY)) is None
+
+
+def test_the_queues_helper_runs_at_most_two_at_once_and_row_15_sends_every_fifth_second():
+    mapping = _body()["Resources"]["HelperReadsTheQueue"]["Properties"]
+    assert mapping["ScalingConfig"] == {"MaximumConcurrency": 2}
+    assert "(row != 15 or int(n) % 5 == 0)" in fight.code()
+
+
+def test_the_clean_up_waits_out_the_ways_started_out_of_sight_where_the_run_ended_early():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = fight_run(aws, clock, fight=True)
+    assert r.fight_until and r.fight_until <= clock.now()      # a whole run: nothing to wait for
+    said: list[str] = []
+    r.fight_until = clock.now() + 100.0
+    before = clock.now()
+    running.tear_down(running.Clients(cloudformation=aws, iam=aws, lambda_=aws, s3=aws, cloudtrail=aws, tagging=aws,
+                                      region="eu-central-1", logs=aws, sts=aws, scheduler=aws, secretsmanager=aws,
+                                      sqs=aws), r, running.Clock(clock.now, clock.sleep), say=said.append)
+    assert clock.now() - before >= 100.0 + fight.SETTLE
+    assert said == [fight.WAITING.format(s=round(100.0 + fight.SETTLE))]
+
+
+def test_a_stack_delete_that_failed_on_a_late_write_is_emptied_and_deleted_again():
+    clock = Clock()
+    aws = FightAWS(clock)
+    aws.delete_fails = 1
+    r, _ = fight_run(aws, clock, fight=True)
+    assert f"the stack arvaken-stop-test-{RUN}" in r.checked_gone and not r.left_behind
+
+
+def test_a_mapping_only_the_tagging_api_still_lists_is_not_left():
+    clock = Clock()
+    aws = FightAWS(clock)
+    gone = f"arn:aws:lambda:eu-central-1:111122223333:event-source-mapping:{'a' * 8}-gone"
+    there = f"arn:aws:lambda:eu-central-1:111122223333:event-source-mapping:{'b' * 8}-there"
+    aws.left = [gone, there]
+    aws.mappings = {f"{'a' * 8}-gone": None}
+    r, _ = fight_run(aws, clock, fight=True)
+    assert there in r.left_behind and gone not in r.left_behind

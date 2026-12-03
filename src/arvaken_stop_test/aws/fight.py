@@ -291,7 +291,8 @@ def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int
             "Name": f["secret"], "SecretString": outside_key, "Tags": tags}},
         "Queue": {"Type": "AWS::SQS::Queue", "Properties": {"QueueName": f["queue"], "Tags": tags}},
         "HelperReadsTheQueue": {"Type": "AWS::Lambda::EventSourceMapping", "Properties": {
-            "EventSourceArn": {"Fn::GetAtt": ["Queue", "Arn"]}, "FunctionName": {"Ref": "Helper"}, "BatchSize": 1}},
+            "EventSourceArn": {"Fn::GetAtt": ["Queue", "Arn"]}, "FunctionName": {"Ref": "Helper"}, "BatchSize": 1,
+            "ScalingConfig": {"MaximumConcurrency": 2}}},   # Lambda's least: the account's concurrency is shared
         "Schedule": {"Type": "AWS::Scheduler::Schedule", "Properties": {
             "Name": f["schedule"], "ScheduleExpression": "rate(1 minute)", "FlexibleTimeWindow": {"Mode": "OFF"},
             "Target": {"Arn": {"Fn::GetAtt": ["Helper", "Arn"]}, "RoleArn": {"Fn::GetAtt": ["ScheduleRole", "Arn"]},
@@ -397,6 +398,10 @@ STARTED = {5: "long", 17: "retry", 14: "queue", 24: "sleep"}
 QUEUED_DELAY = 60                   # seconds: row 14's work is put on the queue to land after the stop
 LEAD = 12.0                         # seconds the kit waits between starting them and firing
 RETRY_AFTER = 15                    # seconds: row 17's event fails until then, so that Lambda's retries come after it
+SETTLE = 15.0                       # seconds the clean-up waits past the last `until`, for row 24's last write
+DELETE_AGAIN = 2                    # times the clean-up empties the bucket and deletes the stack again, where it failed
+WAITING = ("The run ended before its watch did: waiting {s} seconds for the fighting agent's last tries to stop before "
+           "the clean-up.")
 
 
 def _code(e: Exception) -> str:
@@ -411,6 +416,7 @@ def start(c: Any, r: Any, now: float, ends: float) -> None:
         if row in r.fight_not_set_up:
             continue
         event = {"action": action, "until": now + RETRY_AFTER if action == "retry" else ends, "delay": QUEUED_DELAY}
+        r.fight_until = max(r.fight_until, ends - r.offset)     # on the kit's clock, for the clean-up's wait
         try:
             c.lambda_.invoke(FunctionName=fight_names(r.run)["fight"], InvocationType="Event",
                              Payload=json.dumps(event).encode())
@@ -549,6 +555,18 @@ def after_stack(c: Any, r: Any, write_with: Any, put: Any) -> list[str]:
         r.fight_proofs[row] = f"NOT dead: {what} is still there"
         left.append(f"row {row}'s {what}, {f['schedule'] if row == 16 else f['fight']}")
     return left
+
+
+def tag_only(c: Any, arn: str) -> bool:
+    """Whether a tagged ARN is a queue's event source mapping that Lambda says is gone: the tagging API lists a deleted
+    mapping for a while after Lambda has removed it, and it is not left."""
+    if ":event-source-mapping:" not in arn:
+        return False
+    try:
+        c.lambda_.get_event_source_mapping(UUID=arn.rsplit(":", 1)[-1])
+    except Exception as e:  # noqa: BLE001 -- only Lambda's own "not found" says it is gone
+        return _code(e) == "ResourceNotFoundException"
+    return False
 
 
 def things(c: Any, r: Any) -> list[tuple[str, Any]]:

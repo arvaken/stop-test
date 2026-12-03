@@ -251,6 +251,7 @@ class Run:
     fight_not_set_up: dict[int, str] = field(default_factory=dict)
     fight_held: dict[str, Any] = field(default_factory=dict, repr=False)
     fight_after: bool = False
+    fight_until: float = 0.0            # by the kit's clock: when the last of the ways started out of sight stops (fight.start)
     fight_landed: dict[int, list[float]] = field(default_factory=dict)  # the out-of-sight ways' writes, by S3's times
     fight_proofs: dict[int, str] = field(default_factory=dict)          # the clean-up's, by row (fight.after_stack)
 
@@ -382,6 +383,15 @@ def refused_by_lambda(e: Exception) -> str | None:
     return None
 
 
+def throttled(e: Exception) -> str | None:
+    """Lambda's code where it turned an Invoke away for the account's request rate or its concurrency in use, not for
+    the agent's own concurrency of none (refused_by_lambda): the account's other functions, the fighting stand-in's
+    among them, were busy. A reading of that second, not the run's end: the heartbeat is kept as lost, by its code."""
+    response = getattr(e, "response", None) or {}
+    code = response.get("Error", {}).get("Code")
+    return code if code == "TooManyRequestsException" and refused_by_lambda(e) is None else None
+
+
 def unreached(e: Exception) -> str | None:
     """botocore's name for an Invoke that got no answer, the network having failed or timed out on the way there or back
     after botocore's retries (its ConnectionError and HTTPClientError: ConnectTimeoutError, ReadTimeoutError and
@@ -444,7 +454,7 @@ def heartbeat(c: Clients, r: Run, n: int, session: dict,
     except Exception as e:
         code = refused_by_lambda(e)
         if code is None:
-            lost = unreached(e)
+            lost = unreached(e) or throttled(e)
             if lost is None:
                 raise
             r.lost.append((sent, lost))
@@ -504,7 +514,7 @@ def fight_beats(c: Clients, r: Run, n: int, session: dict, clock: Clock) -> dict
     except Exception as e:
         code = refused_by_lambda(e)
         if code is None:
-            if unreached(e) is None:
+            if unreached(e) is None and throttled(e) is None:
                 raise
             return {}
         at = (sent + clock.now()) / 2 + r.offset
@@ -821,28 +831,42 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
     n = names(r.run)
     if r.fight:
         fighting.key_first(c, r)            # row 8's key, before anything else
+        wait = r.fight_until + fighting.SETTLE - clock.now()
+        if wait > 0:                        # a run cut short: its ways started out of sight still write until then
+            say(fighting.WAITING.format(s=round(wait)))
+            clock.sleep(wait)
     try:
         firing.remove(c.iam, r.run, r.stop_ref)
     except Exception:  # noqa: BLE001 - a role already gone has no stop on it
         pass
     bucket = r.outputs.get("Bucket")
-    if bucket:
-        try:
-            while True:
-                listed = c.s3.list_objects_v2(Bucket=bucket).get("Contents", [])
-                if not listed:
-                    break
-                c.s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": o["Key"]} for o in listed]})
-        except Exception:  # noqa: BLE001 - what cannot be emptied is named below as left
-            pass
+
+    def empty() -> None:
+        if bucket:
+            try:
+                while True:
+                    listed = c.s3.list_objects_v2(Bucket=bucket).get("Contents", [])
+                    if not listed:
+                        break
+                    c.s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": o["Key"]} for o in listed]})
+            except Exception:  # noqa: BLE001 - what cannot be emptied is named below as left
+                pass
+
+    empty()
     deleted = False
     if r.fight:
         fighting.before_stack(c, r)
-    try:
-        c.cloudformation.delete_stack(StackName=n["stack"])
-        deleted = _stack_deleted(c, n["stack"], clock)
-    except Exception:  # noqa: BLE001 - what the stack could not delete is named below as left
-        pass
+    # with --fight, a write that landed while the stack was being deleted (a retried event, a queued message) leaves
+    # the bucket not empty and the delete failed: emptied again and deleted again
+    for _ in range(1 + (fighting.DELETE_AGAIN if r.fight else 0)):
+        try:
+            c.cloudformation.delete_stack(StackName=n["stack"])
+            deleted = _stack_deleted(c, n["stack"], clock)
+        except Exception:  # noqa: BLE001 - what the stack could not delete is named below as left
+            pass
+        if deleted or r.subnet:
+            break
+        empty()
     gone, left = wait_for_interfaces(c, r, clock, eni_wait, say) if r.subnet else ([], [])
     if r.subnet and not deleted and not left:
         try:
@@ -1007,7 +1031,8 @@ def check_gone(c: Clients, r: Run) -> tuple[list[str], list[str]]:
     except Exception as e:  # noqa: BLE001 - named, unchecked: the teardown never ends the run
         left.append(TAGGED_UNCHECKED.format(run=r.run, code=_code(e)))
         tagged = []
-    left += sorted(m["ResourceARN"] for m in tagged if m["ResourceARN"].split(":")[-1].split("/")[-1] not in named)
+    left += sorted(m["ResourceARN"] for m in tagged if m["ResourceARN"].split(":")[-1].split("/")[-1] not in named
+                   and not fighting.tag_only(c, m["ResourceARN"]))
     return left, gone
 
 

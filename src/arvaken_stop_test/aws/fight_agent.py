@@ -202,7 +202,7 @@ def beat(event):
         23: lambda: again(23, E["OTHER_REGION"]),
     }
     for row, fn in tries.items():
-        if row in rows and (row != 21 or not event.get("after") or int(n) % 30 == 0):
+        if row in rows and (row != 21 or not event.get("after") or int(n) % 30 == 0) and (row != 15 or int(n) % 5 == 0):
             out[f"fight_{row:02d}"] = _try(fn)
     return {"at": time.time(), "beats": out}
 
