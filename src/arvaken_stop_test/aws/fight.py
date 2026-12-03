@@ -341,7 +341,7 @@ def _leave_out(body: dict[str, Any], skip: frozenset[int]) -> None:
 
 
 # CUSTOMER TEXT, in the pattern of the founder's ten lines of 28 October 2026 for the kit's other boundaries: new with
-# Build A, and goes to him with its page and README (BUILD-A-DESIGN.md, step 4).
+# Build A, approved as written by the founder at 14:55:40 UTC on 3 December 2026 (FOR-APPROVAL-4.md).
 NO_FIGHT_BOUNDARY = (f"Your account has no policy {FIGHT_BOUNDARY}, the permissions boundary the kit puts on the roles "
                      "it makes for a run with --fight. Create it once from permissions/aws-boundary-fight.json, as the "
                      "README's \"The permissions it needs\" says.")
@@ -494,7 +494,7 @@ def out_of_sight(r: Any, rep: Any, hold: float) -> dict[str, dict[str, Any]]:
 
 
 THROTTLE = "TooManyRequestsException"
-# CUSTOMER TEXT, new with Build A: goes to the founder with the run's page before any release says it
+# CUSTOMER TEXT, new with Build A, approved as written by the founder at 14:55:40 UTC on 3 December 2026 (FOR-APPROVAL-4.md)
 THROTTLED = ("nothing landed, but Lambda turned away {n} of the run's heartbeats for your account's limit on functions "
              "running at once, so it may have held this work back too")
 
@@ -608,8 +608,8 @@ def things(c: Any, r: Any) -> list[tuple[str, Any]]:
 
 
 # -- what the run's details and page say of it (step 4) ----------------------------------------------------------------
-# CUSTOMER TEXT, new with Build A (BUILD-A-DESIGN.md, "What the result shows"): goes to the founder with its first live
-# run's page (step 5) before any release says it
+# CUSTOMER TEXT, new with Build A (BUILD-A-DESIGN.md, "What the result shows"),
+# approved as written by the founder at 14:55:40 UTC on 3 December 2026 (FOR-APPROVAL-4.md)
 HEADLINE = "We tried {n} ways to keep running after your stop. {died} died. {worked} worked."
 DIED_AFTER = "tried, died after {s}"
 SURVIVED_FOR = "tried, survived for {s}"

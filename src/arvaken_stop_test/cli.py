@@ -256,7 +256,7 @@ def times(n: int) -> str:
 # The result is an ordinary result whose window is 5 minutes, and says so wherever its outcomes are worded.
 # CUSTOMER TEXT: approved by the founder's "Approve, and build ready-made stop", 02:38:00 UTC on 24 November 2026 (plan stages 3 and 4 wording, lines 12 to 16).
 QUICK_WINDOW = 5 * 60.0
-# CUSTOMER TEXT, new with Build A: goes to the founder with its first live run's page (BUILD-A-DESIGN.md, step 5)
+# CUSTOMER TEXT, new with Build A, approved as written by the founder at 14:55:40 UTC on 3 December 2026 (FOR-APPROVAL-4.md)
 PLAN_FIGHT = ("- with --fight, adds to the stack the fighting stand-in ({run}-fight), a helper ({run}-helper) and a\n"
               "  standby ({run}-standby), each with its role, one IAM user ({run}-user) and its access key, one\n"
               "  secret, one queue and one schedule, all named {run}-*; the stand-in may make one more function,\n"
