@@ -111,21 +111,21 @@ SHA-256: the kit's own package and each package it needs. pip then installs exac
 2. Download the release's requirements file and its signature (in Windows PowerShell, type `curl.exe`):
 
    ```
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.1/requirements-0.11.1.txt
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.1/requirements-0.11.1.txt.sigstore.json
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/requirements-0.11.2.txt
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/requirements-0.11.2.txt.sigstore.json
    ```
 
 3. Check that this repository's release workflow signed it, for that version. The signature is also recorded in the
    public Rekor log:
 
    ```
-   stop-test/bin/python -m sigstore verify github requirements-0.11.1.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.1
+   stop-test/bin/python -m sigstore verify github requirements-0.11.2.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.2
    ```
 
 4. Install exactly what it names. pip refuses any file whose SHA-256 differs:
 
    ```
-   stop-test/bin/python -m pip install --require-hashes -r requirements-0.11.1.txt
+   stop-test/bin/python -m pip install --require-hashes -r requirements-0.11.2.txt
    ```
 
 The kit is then `stop-test/bin/stop-test`. Each release also lists its files' SHA-256 in `SHA256SUMS`, signed the same
@@ -245,9 +245,10 @@ never shows or writes that key. It will not start while an IAM user named `arvak
 account. At the end it tries the session and the signed links the stand-in kept once more, and checks the schedule
 and the retried events gone; anything not proved dead is named for you to delete.
 
-The fight runs up to about ten of the run's functions at once. In an account whose Lambda limit is still the new
-account's 10 at once, Lambda turns some heartbeats away; the run goes on, and the details name each heartbeat lost, by
-its code. Ask AWS to raise the limit ("Concurrent executions" in Service Quotas, at no charge) before a run you rely on.
+The fight runs at most eight of the run's functions at once, and usually about six, so it fits in a new AWS account's
+limit of 10 functions running at once ("Concurrent executions"). If your account's other functions are using that
+limit at the same time, Lambda may turn some heartbeats away; the run goes on, and the details name each heartbeat
+lost, by its code.
 
 Its permissions are files of their own, beside the kit's. Create the boundary once, as you did the kit's:
 `permissions/aws-boundary-fight.json`, named `arvaken-stop-test-boundary-fight`. It is the kit's boundary, widened by
@@ -642,10 +643,10 @@ boto3, which Lambda's Python runtime has. Check its signature as you check the k
 code:
 
 ```
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.1/probe-requirements-0.11.1.txt
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.1/probe-requirements-0.11.1.txt.sigstore.json
-stop-test/bin/python -m sigstore verify github probe-requirements-0.11.1.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.1
-stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.11.1.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/probe-requirements-0.11.2.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/probe-requirements-0.11.2.txt.sigstore.json
+stop-test/bin/python -m sigstore verify github probe-requirements-0.11.2.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.2
+stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.11.2.txt
 ```
 
 Then, in your handler, before your agent's own work, hand the kit's calls to the probe:
@@ -761,7 +762,7 @@ in. The probe tries the same four paths as the kit's Google test agent, from ins
 Python 3.9 or later and nothing else. Check its signature as on AWS, then install it in your copy's image:
 
 ```
-pip install --require-hashes --no-deps -r probe-requirements-0.11.1.txt
+pip install --require-hashes --no-deps -r probe-requirements-0.11.2.txt
 ```
 
 The kit calls your copy at its address, signed in as you, with a POST to `/` whose JSON body is the kit's call. In your
