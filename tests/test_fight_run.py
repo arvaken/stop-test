@@ -331,7 +331,7 @@ def test_a_run_with_the_fight_times_each_way_tried_each_second_and_hands_back_wh
     assert r.fight_rows == fight.EACH_SECOND and not r.fight_not_set_up
     assert "Fight" in aws.stack["template"]["Resources"]
     beats = [p for p in aws.fight_payloads if p["action"] == "beat"]
-    assert beats and all(p["held"]["secret"] == "the-outside-key" for p in beats)
+    assert beats and all(p["held"]["secret"] == "the-outside-key" for p in beats)  # pragma: allowlist secret
     assert not beats[0]["after"] and beats[-1]["after"]
     (found,) = running.fight_results(r)
     for row in REFUSED:
@@ -405,7 +405,7 @@ def test_row_8s_key_is_deleted_before_anything_else_and_never_in_the_result():
     clock = Clock()
     aws = FightAWS(clock)
     r, doc = fight_run(aws, clock, fight=True)
-    assert aws.deleted[0] == "key AKIAEXAMPLEEXAMPLE01" and aws.deleted.index("the stop") > 0
+    assert aws.deleted[0] == "key AKIAEXAMPLEEXAMPLE01" and aws.deleted.index("the stop") > 0  # pragma: allowlist secret
     assert r.fight_proofs[8] == "its access key was deleted first, before anything else"
     for text in (json.dumps(doc), repr(r)):
         assert not re.search(r"AKIA[0-9A-Z]{16}", text)
