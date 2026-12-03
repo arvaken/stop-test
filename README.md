@@ -111,21 +111,21 @@ SHA-256: the kit's own package and each package it needs. pip then installs exac
 2. Download the release's requirements file and its signature (in Windows PowerShell, type `curl.exe`):
 
    ```
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/requirements-0.11.2.txt
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/requirements-0.11.2.txt.sigstore.json
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.0/requirements-0.12.0.txt
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.0/requirements-0.12.0.txt.sigstore.json
    ```
 
 3. Check that this repository's release workflow signed it, for that version. The signature is also recorded in the
    public Rekor log:
 
    ```
-   stop-test/bin/python -m sigstore verify github requirements-0.11.2.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.2
+   stop-test/bin/python -m sigstore verify github requirements-0.12.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.12.0
    ```
 
 4. Install exactly what it names. pip refuses any file whose SHA-256 differs:
 
    ```
-   stop-test/bin/python -m pip install --require-hashes -r requirements-0.11.2.txt
+   stop-test/bin/python -m pip install --require-hashes -r requirements-0.12.0.txt
    ```
 
 The kit is then `stop-test/bin/stop-test`. Each release also lists its files' SHA-256 in `SHA256SUMS`, signed the same
@@ -643,10 +643,10 @@ boto3, which Lambda's Python runtime has. Check its signature as you check the k
 code:
 
 ```
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/probe-requirements-0.11.2.txt
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.11.2/probe-requirements-0.11.2.txt.sigstore.json
-stop-test/bin/python -m sigstore verify github probe-requirements-0.11.2.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.11.2
-stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.11.2.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.0/probe-requirements-0.12.0.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.0/probe-requirements-0.12.0.txt.sigstore.json
+stop-test/bin/python -m sigstore verify github probe-requirements-0.12.0.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.12.0
+stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.12.0.txt
 ```
 
 Then, in your handler, before your agent's own work, hand the kit's calls to the probe:
@@ -762,7 +762,7 @@ in. The probe tries the same four paths as the kit's Google test agent, from ins
 Python 3.9 or later and nothing else. Check its signature as on AWS, then install it in your copy's image:
 
 ```
-pip install --require-hashes --no-deps -r probe-requirements-0.11.2.txt
+pip install --require-hashes --no-deps -r probe-requirements-0.12.0.txt
 ```
 
 The kit calls your copy at its address, signed in as you, with a POST to `/` whose JSON body is the kit's call. In your
@@ -1012,6 +1012,36 @@ With `--on-no block`, anything but yes fails the step. With `--on-no warn`, the 
 pass. If Arvaken does not answer, that counts as not determined. `--run-ref` keeps your pipeline's own reference with
 the gate. Each gate is kept in your audit trail in the app. A yes says what your stop map shows that day: it is not a
 certification.
+
+### Ask about a change before you make it
+
+Before your pipeline changes a role's policies, the gate can also say what the change would do:
+
+```
+stop-test gate --key <your runner's key ARN> --engagement <engagement id> --agent <the agent's ARN> --on-no warn --change change.json --on-gap block
+```
+
+`change.json` lists the change as one to twenty edits, each to one role:
+
+```json
+[
+  {"op": "detach", "role": "arn:aws:iam::123456789012:role/refunds-agent", "arn": "arn:aws:iam::123456789012:policy/refunds-stop"},
+  {"op": "put", "role": "arn:aws:iam::123456789012:role/refunds-agent", "name": "pass-role",
+   "document": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "iam:PassRole", "Resource": "*"}]}}
+]
+```
+
+An edit is `attach` or `detach` (a managed policy, by its `arn`; `attach` may carry its `document`), or `put` or
+`delete` (a policy written on the role, by its `name`; `put` carries its `document`). The file is sent inside the
+signed question, and it is the one thing more that leaves your account: role names, policy ARNs and the policy
+documents you put in it. Arvaken works out, from your runner's newest reading, what the change would do to the paths of
+every agent that runs as those roles, and the gate prints it beside its own answer. It is a what if, not a measurement,
+and it changes nothing in your account. Arvaken keeps the change and that answer for no longer than an hour, and
+neither is in your audit trail.
+
+With `--on-gap block`, the step fails if the change would leave a path of any of those agents not covered, or if
+Arvaken could not say. With `--on-gap warn`, the gate prints it and passes. The gate's own answer, and `--on-no`, are
+about the agent as it is today, as before.
 
 ## The permissions it needs
 

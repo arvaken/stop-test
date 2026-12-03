@@ -1,6 +1,6 @@
 """The kit as one archive for AWS CloudShell, and the script the app's one line runs (Arvaken's back-end brief, P4).
 
-    python scripts/package_cloudshell.py 0.11.2 --wheel dist/arvaken_stop_test-0.11.2-py3-none-any.whl \
+    python scripts/package_cloudshell.py 0.12.0 --wheel dist/arvaken_stop_test-0.12.0-py3-none-any.whl \
         --deps deps.txt --wheels wheels/ --python cpython.tar.gz --out dist/
 
 **What it is.** One gzipped tar, `stop-test-<version>-cloudshell-x86_64-linux.tar.gz`, that the line's script unpacks
