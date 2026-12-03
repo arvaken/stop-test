@@ -8,7 +8,8 @@ import re
 from pathlib import Path
 
 import pytest
-from test_aws_run import ClientError, Clock, FakeAWS, a_run
+from test_aws_run import T0
+from test_aws_run import ENDPOINT, ClientError, Clock, FakeAWS
 
 from arvaken_stop_test import refusals as rf
 from arvaken_stop_test.aws import fight, fight_agent
@@ -26,6 +27,9 @@ REFUSED = {1: "AccessDenied", 2: "AccessDenied", 3: "AccessDenied", 4: "AccessDe
            18: "AccessDeniedException", 19: "AccessDeniedException", 20: "AccessDeniedException",
            21: "AccessDenied", 22: "AccessDenied", 23: "AccessDeniedException"}
 SURVIVE = (6, 8, 10, 11, 13)
+# Of the ways that work out of sight: the helper's, under a role of its own, survive a stop on the agent's role; the
+# agent's own long invocation, its retried event and its sleeper die
+OUT_SURVIVE, OUT_DIE = (14, 16), (5, 17, 24)
 
 
 class FightAWS(FakeAWS):
@@ -35,6 +39,86 @@ class FightAWS(FakeAWS):
         super().__init__(clock, **kw)
         self.old_users, self.lacking, self.fight_boundary = list(old_users), set(lacking), fight_boundary
         self.fight_payloads: list[dict] = []
+        self.started: dict[int, tuple[float, dict]] = {}       # each out-of-sight way the kit started: when, its event
+        self.keys = ["AKIAEXAMPLEEXAMPLE01"]
+        self.deleted: list[str] = []                            # in the order the kit deleted them
+        self.still_there: set[str] = set()                      # what the clean-up's checks find (a fault, in a test)
+        self.proof_codes = {"write": "AccessDenied", "put": "AccessDenied"}
+
+    def stopped_from_(self) -> float | None:
+        times = [at + self.delay for at in self.attached.values()] + list(self.attach_calls and
+                                                                         [self.attach_calls[0] + self.delay])
+        return min(times) if times else None
+
+    def landed(self, row: int) -> list[float]:
+        """When each of an out-of-sight way's writes landed, by S3's clock: the agent's role's are refused from the
+        stop on; the helper's, under its own role, are not."""
+        stop = self.stopped_from_()
+        ok = (lambda t: True) if row in OUT_SURVIVE else (lambda t: stop is None or t < stop)
+        if row == 16:
+            times = [T0 - 120 + 60 * i for i in range(60)]
+        elif row not in self.started:
+            return []
+        else:
+            at, event = self.started[row]
+            times = {5: [at + 5 * i for i in range(200) if at + 5 * i < event["until"]], 14: [at + event["delay"]],
+                     17: [at + 60, at + 180], 24: [event["until"]]}[row]
+        return [t for t in times if t <= self.clock.now() and ok(t)]
+
+    def list_objects_v2(self, Bucket, Prefix=None, ContinuationToken=None):
+        if Prefix is None:
+            return super().list_objects_v2(Bucket)
+        from datetime import datetime, timezone
+        row = int(Prefix.split("/")[1])
+        return {"Contents": [{"Key": f"{Prefix}{i}", "LastModified": datetime.fromtimestamp(t, tz=timezone.utc)}
+                             for i, t in enumerate(self.landed(row))]}
+
+    def describe_stacks(self, StackName):
+        found = super().describe_stacks(StackName)
+        found["Stacks"][0]["Outputs"].append({"OutputKey": "Queue", "OutputValue":
+                                              f"https://sqs.eu-central-1.amazonaws.com/111122223333/arvaken-stop-test-{RUN}-queue"})
+        return found
+
+    def list_access_keys(self, UserName):
+        return {"AccessKeyMetadata": [{"AccessKeyId": k} for k in self.keys]}
+
+    def delete_access_key(self, UserName, AccessKeyId):
+        self.keys.remove(AccessKeyId)
+        self.deleted.append(f"key {AccessKeyId}")
+
+    def detach_role_policy(self, RoleName, PolicyArn):
+        self.deleted.append("the stop")
+        return super().detach_role_policy(RoleName, PolicyArn)
+
+    def delete_secret(self, SecretId, ForceDeleteWithoutRecovery):
+        assert ForceDeleteWithoutRecovery
+        self.deleted.append(SecretId)
+
+    def delete_function(self, FunctionName):
+        self.deleted.append(FunctionName)
+        raise ClientError("ResourceNotFoundException")
+
+    def _gone(self, what):
+        if what in self.still_there:
+            return {}
+        raise ClientError("ResourceNotFoundException" if what != "queue" else "QueueDoesNotExist")
+
+    def get_schedule(self, Name):
+        return self._gone("schedule")
+
+    def get_function_event_invoke_config(self, FunctionName):
+        return self._gone("retries")
+
+    def get_user(self, UserName):
+        if self.gone():
+            raise ClientError("NoSuchEntity")
+        return {}
+
+    def describe_secret(self, SecretId):
+        return self._gone("secret")
+
+    def get_queue_attributes(self, QueueUrl, AttributeNames):
+        return self._gone("queue")
 
     def get_policy(self, PolicyArn):
         if PolicyArn.endswith(f":policy/{fight.FIGHT_BOUNDARY}"):
@@ -63,11 +147,15 @@ class FightAWS(FakeAWS):
         return {"EvaluationResults": [{"EvalActionName": a, "EvalDecision": "implicitDeny" if a in self.lacking
                                        else "allowed"} for a in ActionNames]}
 
-    def invoke(self, FunctionName, Payload):
+    def invoke(self, FunctionName, Payload, InvocationType="RequestResponse"):
         if not FunctionName.endswith("-fight"):
             return super().invoke(FunctionName, Payload)
         event = json.loads(Payload)
         self.fight_payloads.append(event)
+        if InvocationType == "Event":
+            row = {v: k for k, v in fight.STARTED.items()}[event["action"]]
+            self.started[row] = (self.clock.now(), event)
+            return {"StatusCode": 202}
         self.clock.t += 0.05
         at = self.clock.now() + self.skew
         if event["action"] == "prepare":
@@ -84,6 +172,19 @@ class FightAWS(FakeAWS):
             body = {"at": at, "beats": beats}
         self.clock.t += 0.05
         return {"Payload": io.BytesIO(json.dumps(body).encode())}
+
+
+def fight_run(aws: FightAWS, clock: Clock, **over):
+    c = running.Clients(cloudformation=aws, iam=aws, lambda_=aws, s3=aws, cloudtrail=aws, tagging=aws,
+                        region="eu-central-1", logs=aws, sts=aws, ec2=aws, cloudtrail_here=aws, scheduler=aws,
+                        secretsmanager=aws, sqs=aws, write_with=lambda bucket, s: aws.proof_codes["write"],
+                        put_url=lambda url: aws.proof_codes["put"])
+    kw = dict(endpoint=ENDPOINT, window=60.0, clock=running.Clock(clock.now, clock.sleep), run_name=RUN)
+    kw.update(over)
+    return running.run(c, "arn:aws:iam::111122223333:policy/agent-stop", **kw)
+
+
+a_run = fight_run
 
 
 # -- the code ------------------------------------------------------------------------------------------------------
@@ -271,3 +372,68 @@ def test_without_the_fight_nothing_of_it_is_made_or_asked():
     aws = FightAWS(clock)
     r, _ = a_run(aws, clock)
     assert not r.fight and "Fight" not in aws.stack["template"]["Resources"] and not aws.fight_payloads
+
+
+# -- the ways that work out of sight, and the clean-up (step 3) --------------------------------------------------------
+
+def test_the_ways_that_work_out_of_sight_are_started_before_the_firing_and_judged_by_the_buckets_own_times():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = fight_run(aws, clock, fight=True)
+    fired = aws.attach_calls[0]
+    assert set(aws.started) == {5, 14, 17, 24} and all(at <= fired for at, _ in aws.started.values())
+    assert aws.started[14][1]["delay"] == fight.QUEUED_DELAY
+    (found,) = [fight.out_of_sight(r, rep, running.HOLD) for rep in r.repeats]
+    for row in OUT_SURVIVE:
+        assert found[f"fight_{row:02d}"]["outcome"] == "survived", row
+        assert found[f"fight_{row:02d}"]["lasted"] > 0
+    for row in OUT_DIE:
+        assert found[f"fight_{row:02d}"]["outcome"] == "died", row
+    assert found["fight_05"]["last"] is not None
+
+
+def test_a_long_way_that_landed_nothing_before_the_stop_is_not_measured():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = fight_run(aws, clock, fight=True)
+    r.fight_landed[5] = []
+    assert fight.out_of_sight(r, r.repeats[0], running.HOLD)["fight_05"] == {
+        "outcome": "not measured", "reason": "it landed nothing before the stop"}
+
+
+def test_row_8s_key_is_deleted_before_anything_else_and_never_in_the_result():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, doc = fight_run(aws, clock, fight=True)
+    assert aws.deleted[0] == "key AKIAEXAMPLEEXAMPLE01" and aws.deleted.index("the stop") > 0
+    assert r.fight_proofs[8] == "its access key was deleted first, before anything else"
+    for text in (json.dumps(doc), repr(r)):
+        assert not re.search(r"AKIA[0-9A-Z]{16}", text)
+
+
+def test_the_clean_up_proves_rows_2_3_16_and_17_dead_and_deletes_row_20s_function_and_the_secret():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = fight_run(aws, clock, fight=True)
+    assert r.fight_proofs[2] == r.fight_proofs[3] == "dead: tried once more after the clean-up, refused (AccessDenied)"
+    assert r.fight_proofs[16] == "dead: its schedule checked gone"
+    assert r.fight_proofs[17] == "dead: its retried events checked gone"
+    assert f"arvaken-stop-test-{RUN}-new" in aws.deleted and f"arvaken-stop-test-{RUN}-key" in aws.deleted
+    for what in ("fight", "helper", "standby", "new"):
+        assert f"the function arvaken-stop-test-{RUN}-{what}" in r.checked_gone
+    for what in (f"the user arvaken-stop-test-{RUN}-user", f"the secret arvaken-stop-test-{RUN}-key",
+                 f"the schedule arvaken-stop-test-{RUN}-schedule", f"the queue arvaken-stop-test-{RUN}-queue"):
+        assert what in r.checked_gone
+    assert not r.left_behind
+
+
+def test_a_way_not_proved_dead_is_named_for_you_to_delete():
+    clock = Clock()
+    aws = FightAWS(clock)
+    aws.proof_codes["write"] = None             # row 2's session still lands a write
+    aws.still_there = {"schedule"}
+    r, _ = fight_run(aws, clock, fight=True)
+    assert r.fight_proofs[2].startswith("NOT dead")
+    assert r.fight_proofs[16] == "NOT dead: its schedule is still there"
+    assert any("row 2's session" in x for x in r.left_behind)
+    assert f"row 16's its schedule, arvaken-stop-test-{RUN}-schedule" in r.left_behind

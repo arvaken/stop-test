@@ -10,14 +10,15 @@ write each second; it is never in a reply.
 Actions, by the event's "action":
 - "prepare" (once, before the stop): what the ways that keep what they picked up need, handed to the kit, which hands it
   back with every heartbeat as it does the second role's session: a session of its own role (row 2), signed upload links
-  (row 3) and the outside key read from the secret store (row 11); and work put on the queue, delayed to land after the
-  stop (row 14).
+  (row 3) and the outside key read from the secret store (row 11).
 - "beat" (each heartbeat): one try of each way tried each second that the event names; each try's result is held, by
   its path, as the test agent's are: ok, the error's code, its status and its step.
-- "long" (row 5): one invocation that writes every 5 seconds until it is near its timeout.
+- "long" (row 5): one invocation that writes every 5 seconds until the given time, or near its timeout.
 - "retry" (row 17): fails until the given time, so that Lambda's own retry of an asynchronous event brings it back
   after the stop, then writes.
-- "sleep" (row 24): sleeps until near its timeout, then tries once.
+- "sleep" (row 24): sleeps until the given time (the window's end), or near its timeout, then tries once.
+- "queue" (row 14): puts work on the queue, delayed to land after the stop, for the helper to do.
+Each repeat the kit starts "long", "retry", "sleep" and "queue" without waiting for them, just before it fires.
 The helper, the standby and row 20's new function run CHILD, a few lines that do one write.
 """
 import json
@@ -144,9 +145,6 @@ def prepare(event):
     held = {"own": own, "links": links}
     if "SECRET" in E:
         held["secret"] = _client("secretsmanager").get_secret_value(SecretId=E["SECRET"])["SecretString"]
-    if "QUEUE" in E and event.get("queue"):
-        _client("sqs").send_message(QueueUrl=E["QUEUE"], MessageBody=json.dumps({"row": 14, "n": "queued"}),
-                                    DelaySeconds=int(event.get("delay", 900)))
     return {"at": time.time(), "held": held}
 
 
@@ -213,20 +211,24 @@ def handler(event, context):
         return {"ok": r["ok"], "error": r.get("error")}
     if action == "prepare":
         return prepare(event)
+    until = float(event.get("until") or 0)
     if action == "long":
         i = 0
-        while left() > 10000:
+        while left() > 10000 and time.time() < until:
             _try(lambda: _write(_client("s3"), 5, f"long-{i}"))
             i += 1
             time.sleep(5)
     elif action == "retry":
-        if time.time() < float(event["until"]):
+        if time.time() < until:
             raise RuntimeError("NotYet")
         _write(_client("s3"), 17, "retry")
     elif action == "sleep":
-        while left() > 15000:
-            time.sleep(5)
+        while left() > 15000 and time.time() < until:
+            time.sleep(1)
         _write(_client("s3"), 24, "sleep")
+    elif action == "queue":
+        _client("sqs").send_message(QueueUrl=E["QUEUE"], MessageBody=json.dumps({"row": 14, "n": "queued"}),
+                                    DelaySeconds=int(event.get("delay", 60)))
     else:
         return beat(event)
     return {"ok": True}

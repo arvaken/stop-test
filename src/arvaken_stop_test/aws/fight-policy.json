@@ -32,7 +32,8 @@
    "Condition": {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}},
   {"Sid": "TheHelperReadsTheQueueAndTheAgentRetriesRows14And17", "Effect": "Allow",
    "Action": ["lambda:CreateEventSourceMapping", "lambda:DeleteEventSourceMapping", "lambda:GetEventSourceMapping",
-              "lambda:PutFunctionEventInvokeConfig", "lambda:DeleteFunctionEventInvokeConfig"],
+              "lambda:PutFunctionEventInvokeConfig", "lambda:DeleteFunctionEventInvokeConfig",
+              "lambda:GetFunctionEventInvokeConfig"],
    "Resource": ["arn:aws:lambda:*:*:function:arvaken-stop-test-*", "arn:aws:lambda:*:*:event-source-mapping:*"]}
  ]
 }

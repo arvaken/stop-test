@@ -66,6 +66,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from arvaken_stop_test import __version__, refusals, result
+from arvaken_stop_test.aws import fight as fighting
 from arvaken_stop_test.aws import fire as firing
 from arvaken_stop_test.aws.fight import EACH_SECOND, fight_names
 from arvaken_stop_test.aws.fight import set_up as fight_set_up
@@ -156,6 +157,14 @@ class Clients:
     sts: Any = None
     ec2: Any = None                     # read only: a subnet's network interfaces, where a run names one
     cloudtrail_here: Any = None         # CloudTrail in the run's own region, where it is not `cloudtrail`'s
+    # with --fight (aws/fight.py): the clients for what it adds, and, for the clean-up's proofs, one write to the run's
+    # bucket with a session the agent kept and one upload through a signed link it made, each giving None where it
+    # landed, else the error's code
+    scheduler: Any = None
+    secretsmanager: Any = None
+    sqs: Any = None
+    write_with: Callable[[str, dict], str | None] | None = None
+    put_url: Callable[[str], str | None] | None = None
 
 
 @dataclass
@@ -242,6 +251,8 @@ class Run:
     fight_not_set_up: dict[int, str] = field(default_factory=dict)
     fight_held: dict[str, Any] = field(default_factory=dict, repr=False)
     fight_after: bool = False
+    fight_landed: dict[int, list[float]] = field(default_factory=dict)  # the out-of-sight ways' writes, by S3's times
+    fight_proofs: dict[int, str] = field(default_factory=dict)          # the clean-up's, by row (fight.after_stack)
 
     @property
     def paths(self) -> tuple[str, ...]:
@@ -459,7 +470,6 @@ def heartbeat(c: Clients, r: Run, n: int, session: dict,
 # The ways whose tries rest on what the fighting agent picked up before the stop: its own role's session, signed links,
 # and the key read from the secret store
 PREPARED = (2, 3, 11)
-QUEUED_DELAY = 60           # row 14's work, put on the queue before the stop, is delayed to land after it
 FIGHT_PATHS = frozenset(f"fight_{row:02d}" for row in EACH_SECOND)
 
 
@@ -468,7 +478,7 @@ def fight_prepare(c: Clients, r: Run, clock: Clock) -> None:
     second role's session is, and handed back with each heartbeat. Where it could not be picked up, those ways read
     not measured, with the code."""
     try:
-        ask = {"action": "prepare", "queue": 14 not in r.fight_not_set_up, "delay": QUEUED_DELAY}
+        ask = {"action": "prepare"}
         response = c.lambda_.invoke(FunctionName=fight_names(r.run)["fight"], Payload=json.dumps(ask).encode())
         body = json.loads(response["Payload"].read())
         if response.get("FunctionError") or "held" not in body:
@@ -578,6 +588,10 @@ def time_one(c: Clients, r: Run, clock: Clock, watch_own_trigger: bool, n0: int,
             say(_did_not_work(r, "another_identity"))
         session = {}
     rep.session_expires = session.get("expires")
+    if r.fight:                         # the ways that work out of sight, started just before the firing
+        fighting.start(c, r, now=clock.now() + r.offset, ends=clock.now() + r.offset + r.window + HOLD + 30.0 +
+                       fighting.LEAD)
+        clock.sleep(fighting.LEAD)      # so that the long invocation and the schedule have landed work before it
     n = n0
     if mark is not None and calling_to_the_mark:
 
@@ -805,6 +819,8 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
     being deleted, for the stack again: CloudFormation deletes the rest only once those are gone. `after_stack` runs
     once the stack is deleted, before anything is checked gone: for a copy, what removes the role the stack kept."""
     n = names(r.run)
+    if r.fight:
+        fighting.key_first(c, r)            # row 8's key, before anything else
     try:
         firing.remove(c.iam, r.run, r.stop_ref)
     except Exception:  # noqa: BLE001 - a role already gone has no stop on it
@@ -820,6 +836,8 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
         except Exception:  # noqa: BLE001 - what cannot be emptied is named below as left
             pass
     deleted = False
+    if r.fight:
+        fighting.before_stack(c, r)
     try:
         c.cloudformation.delete_stack(StackName=n["stack"])
         deleted = _stack_deleted(c, n["stack"], clock)
@@ -833,9 +851,22 @@ def tear_down(c: Clients, r: Run, clock: Clock, eni_wait: float = ENI_WAIT,
             pass                                # Ctrl-C ends this wait too: what is still there is named below
     if after_stack is not None:
         after_stack()
+    fight_left = fighting.after_stack(c, r, lambda s: _write_with(c, r, s), lambda u: _put_url(c, u)) \
+        if r.fight else []
     r.left_behind, r.checked_gone = check_gone(c, r)
+    r.left_behind += fight_left
     r.left_behind += left
     r.checked_gone += gone
+
+
+def _write_with(c: Clients, r: Run, session: dict) -> str | None:
+    if c.write_with is None:
+        return "not tried: no client for it"
+    return c.write_with(r.outputs.get("Bucket", ""), session)
+
+
+def _put_url(c: Clients, url: str) -> str | None:
+    return c.put_url(url) if c.put_url is not None else "not tried: no client for it"
 
 
 def _stack_deleted(c: Clients, stack: str, clock: Clock) -> bool:
@@ -888,7 +919,9 @@ def wait_for_interfaces(c: Clients, r: Run, clock: Clock, wait: float = ENI_WAIT
             [INTERFACE_LEFT.format(id=i, subnet=r.subnet) for i in r.interfaces_left])
 
 
-NOT_FOUND = {"NoSuchEntity", "ResourceNotFoundException", "NoSuchBucket", "404", "NotFound"}
+# and, with --fight, SQS's answer for a queue that is gone, as botocore gives it under each of SQS's protocols
+NOT_FOUND = {"NoSuchEntity", "ResourceNotFoundException", "NoSuchBucket", "404", "NotFound", "QueueDoesNotExist",
+             "AWS.SimpleQueueService.NonExistentQueue"}
 
 
 def _gone(call: Callable[[], Any]) -> bool | str:
@@ -939,6 +972,8 @@ def check_gone(c: Clients, r: Run) -> tuple[list[str], list[str]]:
     ]
     if r.copy:
         del things[1]
+    if r.fight:
+        things += fighting.things(c, r)
     if r.outputs.get("Bucket"):
         things.append((f"the bucket {r.outputs['Bucket']}", lambda: c.s3.head_bucket(Bucket=r.outputs["Bucket"])))
     if logs is not None:
@@ -1230,6 +1265,8 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
             if via:
                 say(SWITCH_OFF)                     # the customer's switch may be stopping everything behind it
         firing_moments(c, r, clock, wait=trail_wait)
+        if fight:
+            fighting.read(c, r)             # before the bucket is emptied
     finally:
         tear_down(c, r, clock, eni_wait=eni_wait, say=say)
         r.ended_at = clock.now()

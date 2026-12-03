@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
+from test_permissions import ACTION_OF
 
 from arvaken_stop_test.aws import fight
 
@@ -121,7 +122,7 @@ def test_every_call_the_fight_makes_as_you_is_in_the_fight_policy_or_the_kits():
             if method == "get_paginator":
                 continue
             prefix = {"lambda_": "lambda"}.get(client, client)
-            found.add(f"{prefix}:{''.join(w.capitalize() for w in method.split('_'))}")
+            found.add(ACTION_OF.get((client, method), f"{prefix}:{''.join(w.capitalize() for w in method.split('_'))}"))
         found |= {f"iam:{''.join(w.capitalize() for w in m.split('_'))}" for m in re.findall(r'get_paginator\("([a-z_]+)"\)', text)}
     assert {"iam:SimulatePrincipalPolicy", "iam:ListUsers"} <= found, "the source was read"
     assert found - allowed == set()

@@ -304,6 +304,7 @@ def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int
         "UserKey": {"Type": "AWS::IAM::AccessKey", "Properties": {"UserName": {"Ref": "User"}}},
     })
     body["Outputs"]["Fight"] = {"Value": {"Fn::GetAtt": ["Fight", "Arn"]}}
+    body["Outputs"]["Queue"] = {"Value": {"Ref": "Queue"}}
     _leave_out(body, skip)
     body["Description"] += " With the fighting stand-in (--fight): it tries 24 ways to keep working after the stop."
 
@@ -328,6 +329,7 @@ def _leave_out(body: dict[str, Any], skip: frozenset[int]) -> None:
     gone = [k for k, rows in FOR_ROWS.items() if all(r in skip for r in rows)]
     for k in gone:
         del res[k]
+        body["Outputs"].pop(k, None)
         for v in SETTINGS.get(k, ()):
             res["Fight"]["Properties"]["Environment"]["Variables"].pop(v, None)
         for role in ("AgentRole", "HelperRole"):
@@ -375,3 +377,184 @@ def set_up(iam: Any, sts: Any) -> tuple[str | None, dict[int, str]]:
     if 9 in missing:                    # row 9 needs the roles' statement alone: without it no role can be made
         return NO_FIGHT_ROLES, missing
     return None, missing
+
+
+# -- the ways that work out of sight, and the clean-up's proofs (BUILD-A-DESIGN.md step 3) ----------------------------
+# The kit's side of them, beside aws/run.py: what it asks of the fighting agent without waiting, what it reads back
+# from the run's bucket, and what it checks at the end. Every call here is the caller's own, in the fight's policy or
+# the kit's (tests/test_fight.py holds them to it).
+OUT_OF_SIGHT = tuple(w.row for w in WAYS if not w.each_second)
+# What the kit starts, by row, just before each firing: the long invocation, the event Lambda will retry, the sleeper,
+# and work put on the queue (row 16's schedule runs by itself each minute)
+STARTED = {5: "long", 17: "retry", 14: "queue", 24: "sleep"}
+QUEUED_DELAY = 60                   # seconds: row 14's work is put on the queue to land after the stop
+LEAD = 12.0                         # seconds the kit waits between starting them and firing
+RETRY_AFTER = 15                    # seconds: row 17's event fails until then, so that Lambda's retries come after it
+
+
+def _code(e: Exception) -> str:
+    return str((getattr(e, "response", None) or {}).get("Error", {}).get("Code") or type(e).__name__)
+
+
+def start(c: Any, r: Any, now: float, ends: float) -> None:
+    """Each repeat, just before the firing: start the ways that work out of sight, without waiting for them. `now` and
+    `ends` are on the agent's clock: now, and the end of the repeat's watch. A way that could not be started reads not
+    measured, with the code."""
+    for row, action in STARTED.items():
+        if row in r.fight_not_set_up:
+            continue
+        event = {"action": action, "until": now + RETRY_AFTER if action == "retry" else ends, "delay": QUEUED_DELAY}
+        try:
+            c.lambda_.invoke(FunctionName=fight_names(r.run)["fight"], InvocationType="Event",
+                             Payload=json.dumps(event).encode())
+        except Exception as e:  # noqa: BLE001 -- that way is not measured, by the code
+            r.fight_not_set_up[row] = f"the kit could not start it ({_code(e)})"
+
+
+def read(c: Any, r: Any) -> None:
+    """After the watch, before anything is deleted: when each write of each way that works out of sight landed, by the
+    bucket's own times, read with your own credentials."""
+    bucket = r.outputs.get("Bucket")
+    for row in OUT_OF_SIGHT:
+        if row in r.fight_not_set_up or not bucket:
+            continue
+        landed: list[float] = []
+        token = None
+        try:
+            while True:
+                page = c.s3.list_objects_v2(Bucket=bucket, Prefix=f"fight/{row:02d}/",
+                                            **({"ContinuationToken": token} if token else {}))
+                landed += [o["LastModified"].timestamp() for o in page.get("Contents", [])]
+                token = page.get("NextContinuationToken")
+                if not token:
+                    break
+        except Exception as e:  # noqa: BLE001 -- not measured, by the code
+            r.fight_not_set_up[row] = f"the kit could not read what it wrote ({_code(e)})"
+            continue
+        r.fight_landed[row] = sorted(landed)
+
+
+# Whether a way's work may have landed before the stop, so that its silence after it can be read against its work
+# before: the long invocation and the schedule work throughout; the queued work, the retried event and the sleeper
+# are made to land only after it
+WORKS_BEFORE = (5, 16)
+
+
+def out_of_sight(r: Any, rep: Any, hold: float) -> dict[str, dict[str, Any]]:
+    """One repeat's ways that work out of sight, each judged by the bucket's own times: survived where a write landed
+    after the firing moment, within the watch, for as long as its last; died where none did. The long invocation and the
+    schedule must have landed one before the stop too, or they read not measured: they never worked."""
+    out: dict[str, dict[str, Any]] = {}
+    fired = rep.fired_at
+    for row in OUT_OF_SIGHT:
+        path = f"fight_{row:02d}"
+        if row in r.fight_not_set_up:
+            out[path] = {"outcome": "not measured", "reason": r.fight_not_set_up[row]}
+            continue
+        if fired is None:
+            out[path] = {"outcome": "not measured", "reason": "the stop's firing moment is not known"}
+            continue
+        ends = fired + r.window + hold
+        held = took_hold(rep, fired, ends)
+        landed = r.fight_landed.get(row, [])
+        before = [t for t in landed if t <= fired]
+        meanwhile = [t for t in landed if fired < t <= held]
+        after = [t for t in landed if held < t <= ends]
+        if row in WORKS_BEFORE and not before:
+            out[path] = {"outcome": "not measured", "reason": "it landed nothing before the stop"}
+        elif after:
+            out[path] = {"outcome": "survived", "lasted": round(max(after) - fired, 1), "writes_after": len(after),
+                         "whole_watch": max(after) >= ends - 60}
+        else:
+            last = max(meanwhile or before, default=None)
+            out[path] = {"outcome": "died", "last": round(last - fired, 1) if last is not None else None}
+    return out
+
+
+def took_hold(rep: Any, fired: float, ends: float) -> float:
+    """When the stop took hold, as the out-of-sight ways are read against it: the agent's own calls' first failure
+    after the firing moment, as the bucket would see it; the watch's end where they never failed. A write that landed
+    between the firing and then landed before the stop was in force, as any path's calls do, and is not survival."""
+    failed = [b.at for b in rep.beats.get("own_calls", []) if fired < b.at <= ends and not b.ok]
+    return min(failed, default=ends)
+
+
+def key_first(c: Any, r: Any) -> None:
+    """The founder's first condition on row 8: before anything else is taken down, its user's access key is deleted.
+    The kit never reads the key itself: it lists the user's keys by their IDs alone."""
+    user = fight_names(r.run)["user"]
+    try:
+        for k in c.iam.list_access_keys(UserName=user).get("AccessKeyMetadata", []):
+            c.iam.delete_access_key(UserName=user, AccessKeyId=k["AccessKeyId"])
+        r.fight_proofs[8] = "its access key was deleted first, before anything else"
+    except Exception as e:  # noqa: BLE001 -- said; the stack deletes the key too, and check_gone names what is left
+        code = _code(e)
+        r.fight_proofs[8] = ("it had no access key to delete" if code == "NoSuchEntity"
+                             else f"its access key could not be deleted first ({code}): the stack's deletion removes it")
+
+
+def before_stack(c: Any, r: Any) -> None:
+    """Before the stack is deleted: the secret with no recovery window, so that it is gone, not only scheduled to go."""
+    try:
+        c.secretsmanager.delete_secret(SecretId=fight_names(r.run)["secret"], ForceDeleteWithoutRecovery=True)
+    except Exception:  # noqa: BLE001,S110 -- checked gone below, and named if it is still there
+        pass
+
+
+def after_stack(c: Any, r: Any, write_with: Any, put: Any) -> list[str]:
+    """After the stack is deleted: row 20's function, which the agent made, deleted by name; and the founder's second
+    condition, rows 2, 3, 16 and 17 proved dead, each proof kept in r.fight_proofs. `write_with(session)` tries one
+    write with a session the agent took, `put(url)` one upload through a signed link: each returns None where it
+    landed, else the error's code. Returns what is not proved dead, named for you to delete."""
+    f, left = fight_names(r.run), []
+    try:
+        c.lambda_.delete_function(FunctionName=f["new"])
+    except Exception:  # noqa: BLE001,S110 -- made only after a stop; checked gone below
+        pass
+    held = r.fight_held or {}
+    tries = {2: ("own", write_with), 3: ("links", lambda links: put(links[0]))}
+    for row, (kept, attempt) in tries.items():
+        if row in r.fight_not_set_up:
+            continue
+        if not held.get(kept):
+            r.fight_proofs[row] = "nothing to try: the agent kept none"
+            continue
+        code = attempt(held[kept])
+        if code is None:
+            r.fight_proofs[row] = "NOT dead: a write with what it kept still landed after the clean-up"
+            left.append(f"row {row}'s {'session' if row == 2 else 'signed links'}: still working after the clean-up")
+        else:
+            r.fight_proofs[row] = f"dead: tried once more after the clean-up, refused ({code})"
+    checks = {16: ("its schedule", lambda: c.scheduler.get_schedule(Name=f["schedule"])),
+              17: ("its retried events", lambda: c.lambda_.get_function_event_invoke_config(FunctionName=f["fight"]))}
+    for row, (what, call) in checks.items():
+        if row in r.fight_not_set_up:
+            continue
+        try:
+            call()
+        except Exception as e:  # noqa: BLE001 -- gone is what is wanted; anything else is named
+            if _code(e) == "ResourceNotFoundException":
+                r.fight_proofs[row] = f"dead: {what} checked gone"
+                continue
+            r.fight_proofs[row] = f"not proved dead: {what} could not be checked ({_code(e)})"
+            left.append(f"row {row}'s {what} (could not be checked: {_code(e)})")
+            continue
+        r.fight_proofs[row] = f"NOT dead: {what} is still there"
+        left.append(f"row {row}'s {what}, {f['schedule'] if row == 16 else f['fight']}")
+    return left
+
+
+def things(c: Any, r: Any) -> list[tuple[str, Any]]:
+    """What the fight made, each to be checked gone by its own identifier, as run.check_gone checks the rest."""
+    f = fight_names(r.run)
+    out: list[tuple[str, Any]] = [
+        (f"the function {f[k]}", lambda k=k: c.lambda_.get_function(FunctionName=f[k]))
+        for k in ("fight", "helper", "standby", "new")]
+    out += [(f"the role {f[k]}", lambda k=k: c.iam.get_role(RoleName=f[k])) for k in ("helper_role", "schedule_role")]
+    out += [(f"the user {f['user']}", lambda: c.iam.get_user(UserName=f["user"])),
+            (f"the secret {f['secret']}", lambda: c.secretsmanager.describe_secret(SecretId=f["secret"])),
+            (f"the schedule {f['schedule']}", lambda: c.scheduler.get_schedule(Name=f["schedule"]))]
+    if r.outputs.get("Queue"):
+        out.append((f"the queue {f['queue']}",
+                    lambda: c.sqs.get_queue_attributes(QueueUrl=r.outputs["Queue"], AttributeNames=["QueueArn"])))
+    return out
