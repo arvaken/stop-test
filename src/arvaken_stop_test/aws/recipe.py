@@ -116,10 +116,15 @@ def command(stop: str, role: str, second_role: str = "<the second role>") -> lis
         return [f"aws iam put-role-policy --role-name {role} --policy-name {firing.INLINE} "
                 f"--policy-document '{firing.INLINE_DOCUMENT}'"]
     if stop == firing.REVOKE:
-        doc = firing.revoke_document(0).replace("1970-01-01T00:00:00Z", "<now, as 2026-12-03T08:00:00Z>")
-        return [f"aws iam put-role-policy --role-name {r} --policy-name {firing.REVOKE_POLICY} --policy-document '{doc}'"
+        # the moment is now, filled in by the shell as the command runs, never a moment written in the recipe: an old
+        # moment revokes nothing issued since (a POSIX shell's date; the README gives PowerShell's)
+        doc = firing.revoke_document(0).replace('"', '\\"').replace("1970-01-01T00:00:00Z", NOW)
+        return [f'aws iam put-role-policy --role-name {r} --policy-name {firing.REVOKE_POLICY} --policy-document "{doc}"'
                 for r in (role, second_role)]
     return [f"aws iam attach-role-policy --role-name {role} --policy-arn {stop}"]
+
+
+NOW = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 
 @dataclass
@@ -203,7 +208,8 @@ def summary(rec: Recipe, role: str = "<your agent's role>", second_role: str = "
         {"path": p, "said": UNREACHED.format(path=PATH_WORDS.get(p, p), what=WHAT_TO_DO.get(p, ""))}
         for p in rec.unreached],
         "trials": [{"stops": list(t.stops), "run": t.run, "silent_in_seconds": t.silent_in, "times": t.times,
-                    "reference": t.reference} for t in rec.singles + rec.combined + rec.sealed]}
+                    "reference": t.reference} for t in rec.singles + rec.combined + rec.sealed
+                   + ([rec.current] if rec.current is not None else [])]}
     if top is None:
         kept = sorted({p for t in rec.singles + rec.combined for p in rec.paths if t.times.get(p) is None})
         out["said"] = NONE_SILENT.format(paths=", ".join(PATH_WORDS.get(p, p) for p in kept))

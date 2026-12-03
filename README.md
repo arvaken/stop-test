@@ -221,6 +221,10 @@ reaches (a key for an outside service, the open internet) is named, with what to
 path". The kit fires each stop only on its own test agent's roles and takes it off at the end; it never runs the
 recipe's commands. You run them yourself. It needs no permissions beyond `aws run`'s.
 
+The commands are for a POSIX shell (bash, zsh, CloudShell). The revoke command takes the moment it revokes before from
+`$(date -u +%Y-%m-%dT%H:%M:%SZ)` as it runs; in PowerShell, put `$((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))`
+in its place.
+
 ### Fight the stop (`--fight`)
 
 With `--fight`, a second function of the kit's, the fighting stand-in, runs beside the test agent as the agent's own

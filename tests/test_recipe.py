@@ -104,6 +104,13 @@ def test_the_commands_name_your_role_and_never_run_anything():
     assert recipe.command(firing.INLINE, "my-agent")[0].startswith("aws iam put-role-policy --role-name my-agent")
     revoke = recipe.command(firing.REVOKE, "my-agent", "my-second")
     assert len(revoke) == 2 and "aws:TokenIssueTime" in revoke[0] and "my-second" in revoke[1]
+    # the moment is now, by the shell, as the command runs: no example moment a reader might paste
+    import json
+    import subprocess
+    out = subprocess.run(["sh", "-c", "printf %s " + revoke[0].split("--policy-document ", 1)[1]],
+                         capture_output=True, text=True, check=True).stdout
+    when = json.loads(out)["Statement"][0]["Condition"]["DateLessThan"]["aws:TokenIssueTime"]
+    assert when.startswith("20") and when.endswith("Z") and "<" not in revoke[0]
 
 
 # -- the command -----------------------------------------------------------------------------------------------------
