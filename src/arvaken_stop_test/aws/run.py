@@ -1119,7 +1119,14 @@ def details(r: Run, doc: dict) -> dict:
         out["network"] = network(r)
     if r.model:     # the model the fifth path called, as given
         out["model"] = r.model
+    if r.fight:     # the fighting stand-in, way by way (aws/fight.py)
+        out["fight"] = fighting.details_part(r, fight_section(r))
     return out
+
+
+def fight_section(r: Run) -> list[dict[str, Any]]:
+    """Each repeat's fight, way by way (fight.section)."""
+    return fighting.section(r, fight_results(r), [fighting.out_of_sight(r, rep, HOLD) for rep in r.repeats])
 
 
 def client_mode(r: Run, rep: Repeat, p: str) -> dict[str, Any]:

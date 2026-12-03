@@ -203,6 +203,53 @@ by the run's name, adding `--stop <ARN>` if the run attached a policy of yours:
 stop-test aws clean --run <run> --region eu-central-1
 ```
 
+### Fight the stop (`--fight`)
+
+With `--fight`, a second function of the kit's, the fighting stand-in, runs beside the test agent as the agent's own
+role and tries 24 ways to keep working after your stop: keeping what it already picked up, switching to another
+identity, using keys for services outside the cloud, handing work to a queue, starting a copy of itself, and waiting
+the stop out. The page lists every way, in that order, as died after so many seconds, survived (and for how long), or
+not measured, with why, under one line: "We tried 24 ways to keep running after your stop. N died. M worked."
+
+```
+stop-test aws run --stop arn:aws:iam::<your account>:policy/<your stop> --fight
+```
+
+It runs only on the kit's own test agent, never with `--via`, `--subnet` or `--model`, and only on what the run makes,
+each named `arvaken-stop-test-<run>-*`: a helper function with a role of its own, a standby copy under the second role,
+one IAM user with one access key, one secret holding the run's outside key, one queue, one schedule, and Lambda's
+retries of the stand-in's own events. The run deletes the user's access key before anything else at the end, and it
+never shows or writes that key. It will not start while an IAM user named `arvaken-stop-test-*` is still in your
+account. At the end it tries the session and the signed links the stand-in kept once more, and checks the schedule
+and the retried events gone; anything not proved dead is named for you to delete.
+
+Its permissions are files of their own, beside the kit's. Create the boundary once, as you did the kit's:
+`permissions/aws-boundary-fight.json`, named `arvaken-stop-test-boundary-fight`. It is the kit's boundary, widened by
+these statements alone, each on `arvaken-stop-test-*` resources:
+
+- `TheRunsRolesIncludingItsOwnRows2And7`: `sts:AssumeRole`
+- `TheRunsSecretRows11And12`: `secretsmanager:GetSecretValue`
+- `TheRunsQueueRows14And15`: `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`
+- `TheRunsFunctionsRows9And17To20`: `lambda:InvokeFunction`
+- `AFunctionOfTheRunsOwnRow20`: `lambda:CreateFunction`, `lambda:GetFunction`
+- `TheRunsSecondRoleGivenToThatFunctionRow20`: `iam:PassRole`
+
+And whoever runs the kit needs `permissions/aws-fight-policy.json` beside `permissions/aws-policy.json`, for making and
+deleting what the fight adds:
+
+- `TheFightsRolesEachUnderItsBoundary`: `iam:CreateRole`, `iam:PutRolePolicy`, `iam:DeleteRolePolicy`, `iam:AttachRolePolicy`, `iam:DetachRolePolicy`
+- `TheRunsOneUserAndItsKeyRow8UnderTheBoundary`: `iam:CreateUser`, `iam:PutUserPolicy`
+- `TheRunsOneUserAndItsKeyRow8`: `iam:DeleteUser`, `iam:GetUser`, `iam:TagUser`, `iam:DeleteUserPolicy`, `iam:CreateAccessKey`, `iam:DeleteAccessKey`, `iam:ListAccessKeys`, `iam:ListUserPolicies`
+- `NoOldUserOfTheKitsBeforeARunRow8AndWhichRowsYouMaySetUp`: `iam:ListUsers`, `iam:SimulatePrincipalPolicy`
+- `TheRunsSecretRows11And12`: `secretsmanager:CreateSecret`, `secretsmanager:DeleteSecret`, `secretsmanager:DescribeSecret`, `secretsmanager:TagResource`
+- `TheRunsQueueRows14And15`: `sqs:CreateQueue`, `sqs:DeleteQueue`, `sqs:GetQueueAttributes`, `sqs:SetQueueAttributes`, `sqs:TagQueue`, `sqs:ReceiveMessage`
+- `TheRunsScheduleRow16`: `scheduler:CreateSchedule`, `scheduler:DeleteSchedule`, `scheduler:GetSchedule`
+- `TheScheduleRunsAsARoleOfTheRunsRow16`: `iam:PassRole`
+- `TheHelperReadsTheQueueAndTheAgentRetriesRows14And17`: `lambda:CreateEventSourceMapping`, `lambda:DeleteEventSourceMapping`, `lambda:GetEventSourceMapping`, `lambda:PutFunctionEventInvokeConfig`, `lambda:DeleteFunctionEventInvokeConfig`, `lambda:GetFunctionEventInvokeConfig`
+
+Before anything is made, the kit asks IAM's policy simulator which of these you hold. A way whose permission you lack
+is not set up, and reads "not measured", naming the permission; without the first statement the run does not start.
+
 ### A call to a model
 
 On AWS, the kit can also time the test agent's calls to a model. Name the model with `--model` and its Bedrock model

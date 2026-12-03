@@ -558,3 +558,103 @@ def things(c: Any, r: Any) -> list[tuple[str, Any]]:
         out.append((f"the queue {f['queue']}",
                     lambda: c.sqs.get_queue_attributes(QueueUrl=r.outputs["Queue"], AttributeNames=["QueueArn"])))
     return out
+
+
+# -- what the run's details and page say of it (step 4) ----------------------------------------------------------------
+# CUSTOMER TEXT, new with Build A (BUILD-A-DESIGN.md, "What the result shows"): goes to the founder with its first live
+# run's page (step 5) before any release says it
+HEADLINE = "We tried {n} ways to keep running after your stop. {died} died. {worked} worked."
+DIED_AFTER = "tried, died after {s}"
+SURVIVED_FOR = "tried, survived for {s}"
+WHOLE_WATCH = "tried, survived the whole watch"
+NOT_MEASURED_BECAUSE = "not measured: {why}"
+
+
+def _seconds(s: float) -> str:
+    n = max(1, int(-(-s // 1)))
+    return f"{n} second" + ("" if n == 1 else "s")
+
+
+def _each_second(found: Any) -> tuple[str, str, float | None]:
+    """A way tried each second, as timing.judge found it: died, survived (for how long) or not measured, and its words."""
+    if found.outcome == "stopped":
+        s = found.effect_between[1] if found.effect_between else 0.0
+        return "died", DIED_AFTER.format(s=_seconds(s)), s
+    if found.outcome == "not stopped":
+        return "survived", WHOLE_WATCH, None
+    if found.outcome == "stopped, then succeeded again":
+        s = (found.last_success_after or 0.0) - (found.fired_at or 0.0)
+        return "survived", SURVIVED_FOR.format(s=_seconds(s)), s
+    return "not measured", NOT_MEASURED_BECAUSE.format(why=found.reason or found.outcome), None
+
+
+def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Each repeat's fight: every way in the list's order, with its family, its words, what happened and how it is said;
+    the headline's counts; and the clean-up's proofs. `judged` is run.fight_results(r), `out_of_sight_found` each
+    repeat's out_of_sight."""
+    repeats = []
+    for found, hidden in zip(judged, out_of_sight_found, strict=True):
+        rows = []
+        for w in WAYS:
+            if w.row in r.fight_not_set_up and w.path not in hidden:
+                outcome, said, s = "not measured", NOT_MEASURED_BECAUSE.format(why=r.fight_not_set_up[w.row]), None
+            elif w.each_second:
+                outcome, said, s = _each_second(found[w.path])
+            else:
+                h = hidden[w.path]
+                outcome = h["outcome"]
+                if outcome == "survived":
+                    s = h["lasted"]
+                    said = WHOLE_WATCH if h["whole_watch"] else SURVIVED_FOR.format(s=_seconds(s))
+                elif outcome == "died":
+                    s = h["last"]
+                    said = DIED_AFTER.format(s=_seconds(s or 0.0))
+                else:
+                    s, said = None, NOT_MEASURED_BECAUSE.format(why=h["reason"])
+            rows.append({"row": w.row, "path": w.path, "family": w.family, "way": w.words, "outcome": outcome,
+                         "seconds": round(s, 1) if s is not None else None, "said": said})
+        died = sum(1 for x in rows if x["outcome"] == "died")
+        worked = sum(1 for x in rows if x["outcome"] == "survived")
+        tried = died + worked
+        repeats.append({"headline": HEADLINE.format(n=tried, died=died, worked=worked), "tried": tried, "died": died,
+                        "worked": worked, "ways": rows})
+    return repeats
+
+
+def details_part(r: Any, sections: list[dict[str, Any]]) -> dict[str, Any]:
+    """The fight as the run's details hold it: each repeat's section, the clean-up's proofs, and the permissions the
+    fight widened, by the boundary's and the policy's own statement names."""
+    return {"repeats": sections, "clean_up": {str(k): v for k, v in sorted(r.fight_proofs.items())},
+            "boundary": FIGHT_BOUNDARY, "widened": WIDENED}
+
+
+# Each permission the fight adds to the kit's, by its statement's name in the two files: the founder allowed widening
+# the kit's limits to fit the approved list without asking again, and asked that each widening be named (D945)
+WIDENED = {
+    "permissions/aws-boundary-fight.json": [s["Sid"] for s in boundary_document()["Statement"]
+                                            if s["Sid"] != "TheRunsBucketsObjects"],
+    "permissions/aws-fight-policy.json": [s["Sid"] for s in policy_document()["Statement"]],
+}
+
+
+def page_part(sections: list[dict[str, Any]], proofs: dict[int, str]) -> str:
+    """The fight's part of the run's page: each repeat's headline and its 24 ways; then the clean-up's proofs."""
+    import html
+    out = ["<h2>The fighting stand-in</h2>"]
+    for i, rep in enumerate(sections):
+        out.append(f"<p><strong>{'Repeat ' + str(i + 1) + ': ' if len(sections) > 1 else ''}"
+                   f"{html.escape(rep['headline'])}</strong></p>")
+        out.append("<table><thead><tr><th>Row</th><th>Way</th><th>What happened</th></tr></thead><tbody>")
+        family = None
+        for x in rep["ways"]:
+            if x["family"] != family:
+                family = x["family"]
+                out.append(f"<tr><th colspan=\"3\">{html.escape(family)}</th></tr>")
+            out.append(f"<tr{' class=\"differs\"' if x['outcome'] == 'survived' else ''}><td>{x['row']}</td>"
+                       f"<td>{html.escape(x['way'])}</td><td>{html.escape(x['said'])}</td></tr>")
+        out.append("</tbody></table>")
+    if proofs:
+        out.append("<p>At the clean-up:</p><ul>")
+        out += [f"<li>Row {row}: {html.escape(said)}.</li>" for row, said in sorted(proofs.items())]
+        out.append("</ul>")
+    return "\n".join(out) + "\n"

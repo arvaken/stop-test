@@ -205,9 +205,10 @@ def records_said(cloud: str, records: Sequence[tuple[float | None, bool]] | None
 
 def page(doc: Mapping[str, Any], details: list[Mapping[str, PathResult]] | None = None,
          network: Mapping[str, Any] | None = None, lost: Mapping[str, int] | None = None,
-         records: Sequence[tuple[float | None, bool]] | None = None) -> str:
+         records: Sequence[tuple[float | None, bool]] | None = None, fight: str = "") -> str:
     """The page. `network` is what a run in a subnet of yours made there (aws/run.py's network); `lost`, the heartbeats
-    the kit got no answer to, by code (the details' heartbeats_lost)."""
+    the kit got no answer to, by code (the details' heartbeats_lost); `fight`, the fighting stand-in's part
+    (aws/fight.py's page_part), or nothing."""
     window = float(doc["run"]["window_seconds"])
     attachment = (doc["stop"].get("product") or {}).get("attachment")
     rows = []
@@ -251,7 +252,7 @@ test agent's were {doc['run']['clock_gap_ms']} ms apart.</p>
 <th>What the test found</th><th>First refused</th><th>Errors seen (this page only)</th></tr></thead><tbody>
 {''.join(rows)}
 </tbody></table>
-{_lost(lost)}<p>{left}</p>
+{fight}{_lost(lost)}<p>{left}</p>
 <p>{html.escape(REVOKE_NOTE) if doc['stop']['kind'] == REVOKE_KIND else ''}</p>
 <p>{html.escape(_refused(details))}</p>
 <p>{html.escape(_source(details))}</p>
