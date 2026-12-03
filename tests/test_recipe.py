@@ -130,3 +130,17 @@ def test_the_recipe_command_says_what_it_will_do_and_makes_nothing_unless_you_ty
     said = capsys.readouterr().out
     assert said.startswith("The kit will try 2 stops on its own test agent") and "up to 6 runs" in said
     assert "Nothing was made." in said and not made
+
+
+def test_the_recipes_page_shows_its_line_its_commands_before_and_after_and_every_try():
+    def measured(stops):
+        return {p: min((ALONE[s][p] for s in stops if ALONE[s][p] is not None), default=None) for p in ALONE[DENY]}
+    trial, _ = _trier(measured)
+    said = recipe.summary(recipe.find([DENY, firing.REVOKE], trial, current=(DENY,)), role="agent-role")
+    page = recipe.page(said)
+    assert page.startswith("<!doctype html>") and recipe.PAGE_TITLE in page
+    assert said["said"] in page and "aws iam put-role-policy --role-name agent-role" in page
+    assert "Before: Your current runbook took 6.0 seconds and left 1 path open." in page
+    for t in said["trials"]:
+        assert t["run"] in page and t["reference"] in page
+    assert "<script" not in page

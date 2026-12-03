@@ -363,6 +363,7 @@ def _recipe(args, p) -> int:
     said = recipe.summary(rec, role=args.role, second_role=args.second_role)
     out = Path(f"stop-test-recipe-{rec.singles[0].run}.json")
     write(out, recipe.dumps(said))
+    write(out.with_suffix(".html"), recipe.page(said))
     print(said["said"])
     for line in said["commands"]:
         print("  " + line)
@@ -370,7 +371,8 @@ def _recipe(args, p) -> int:
         print(u["said"])
     if "current" in said:
         print(said["current"])
-    print(f"Wrote {out}, beside each run's result, page and details. Nothing about your account was sent to Arvaken.")
+    print(f"Wrote {out} and its page, beside each run's result, page and details. Nothing about your account was sent "
+          "to Arvaken.")
     return 0
 
 

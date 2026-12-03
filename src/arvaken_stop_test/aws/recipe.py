@@ -236,5 +236,39 @@ def summary(rec: Recipe, role: str = "<your agent's role>", second_role: str = "
     return out
 
 
+# CUSTOMER TEXT, new with Build B
+PAGE_TITLE = "Your fastest full stop"
+TRIALS_HEADING = "Every try"
+BEFORE_AFTER = "Before: {before}. After: {after}."
+
+
+def page(said: dict[str, Any]) -> str:
+    """The recipe's page: its line, the commands in order, your runbook before and the recipe after, each path no stop
+    reached, and every try with its run's reference, so that each time can be checked against its own result."""
+    import html
+    e = html.escape
+    out = [f"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{e(PAGE_TITLE)}</title>",
+           "<style>body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}"
+           "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:.4rem;text-align:left}"
+           "pre{white-space:pre-wrap;background:#f4f4f4;padding:.6rem}</style></head><body>",
+           f"<h1>{e(PAGE_TITLE)}</h1>", f"<p><strong>{e(said['said'])}</strong></p>"]
+    if said.get("commands"):
+        out.append("<pre>" + "\n".join(e(c) for c in said["commands"]) + "</pre>")
+    if said.get("slower_than_predicted"):
+        out.append(f"<p>{e(said['slower_than_predicted'])}</p>")
+    if "current" in said:
+        out.append(f"<p>{e(BEFORE_AFTER.format(before=said['current'].rstrip('.'), after=said['said'].rstrip('.')))}</p>")
+    for u in said.get("unreached", []):
+        out.append(f"<p>{e(u['said'])}</p>")
+    out.append(f"<h2>{e(TRIALS_HEADING)}</h2><table><thead><tr><th>Stops, in order</th><th>Run</th>"
+               "<th>Every path a stop can reach quiet in</th><th>Result's reference</th></tr></thead><tbody>")
+    for t in said.get("trials", []):
+        quiet = "not all" if t["silent_in_seconds"] is None else f"{_seconds(t['silent_in_seconds'])} s"
+        out.append(f"<tr><td>{e(', '.join(t['stops']))}</td><td>{e(t['run'])}</td><td>{e(quiet)}</td>"
+                   f"<td><code>{e(t['reference'] or '')}</code></td></tr>")
+    out.append("</tbody></table></body></html>")
+    return "\n".join(out) + "\n"
+
+
 def dumps(summary_doc: dict[str, Any]) -> str:
     return json.dumps(summary_doc, indent=2, sort_keys=True)
