@@ -45,6 +45,7 @@ class FightAWS(FakeAWS):
         self.still_there: set[str] = set()                      # what the clean-up's checks find (a fault, in a test)
         self.proof_codes = {"write": "AccessDenied", "put": "AccessDenied"}
         self.throttled: set[int] = set()                        # the heartbeats whose fight beat Lambda throttles
+        self.exits: set[int] = set()                            # those whose beat ended the agent's process (its deadline)
         self.delete_fails = 0                                   # deletes that fail, a write having landed meanwhile
         self.emptied = 0                                        # times the kit emptied the bucket
         self.mappings: dict[str, str | None] = {}               # event source mappings by UUID: None where gone
@@ -181,6 +182,9 @@ class FightAWS(FakeAWS):
             return {"StatusCode": 202}
         if event.get("n") in self.throttled:
             raise ClientError("TooManyRequestsException", "Rate Exceeded.")
+        if event.get("n") in self.exits:
+            body = {"errorType": "Runtime.ExitError", "errorMessage": "Runtime exited with error: exit status 1"}
+            return {"Payload": io.BytesIO(json.dumps(body).encode()), "FunctionError": "Unhandled"}
         self.clock.t += 0.05
         at = self.clock.now() + self.skew
         if event["action"] == "prepare":
@@ -618,3 +622,133 @@ def test_a_way_that_died_while_lambda_throttled_the_heartbeats_is_said_died_by_n
     (after,) = fight.section(r, running.fight_results(r), [fight.out_of_sight(r, rep, running.HOLD)])
     row1 = next(w for w in after["ways"] if w["row"] == 1)
     assert row1["outcome"] == "died" and row1["said"] == fight.DIED_BY.format(s=fight._seconds(row1["seconds"]), n=1)
+
+
+# -- within an account's limit of ten functions at once (the founder, 18:55 UTC on 3 December 2026) ---------------------
+
+@pytest.fixture
+def agent(monkeypatch):
+    """The fighting agent's beat with its calls replaced: each try takes `took` seconds, and `seen` holds how many of
+    the tries that run another function were running at once, at most."""
+    import threading
+    import time
+    state = {"took": 0.2, "slow": {}, "now": 0, "most": 0, "lock": threading.Lock()}
+
+    def work(row):
+        time.sleep(state["slow"].get(row, state["took"]))
+
+    def invoke(name, row, n):
+        with state["lock"]:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+        work(row)
+        with state["lock"]:
+            state["now"] -= 1
+    monkeypatch.setattr(fight_agent, "E", {
+        "BUCKET": "b", "ENDPOINT": "https://example.invalid", "OUTSIDE_KEY": "k", "SECOND_ROLE": "r", "SECRET": "s",
+        "QUEUE": "q", "HELPER": "h", "STANDBY": "sb", "COPY": "c", "RUN_PREFIX": "p", "AWS_REGION": "eu-central-1",
+        "OTHER_REGION": "us-east-1", "USER_KEY": "uk", "USER_SECRET": "us"})   # pragma: allowlist secret
+
+    class Anything:
+        def __getattr__(self, name):
+            return lambda **kw: {"SecretString": "x"}
+    monkeypatch.setattr(fight_agent, "_client", lambda *a, **kw: Anything())
+    monkeypatch.setattr(fight_agent, "_write", lambda s3, row, n: work(row))
+    monkeypatch.setattr(fight_agent, "_get", lambda path, key=None: work(None))
+    monkeypatch.setattr(fight_agent, "_put", lambda url: work(3))
+    monkeypatch.setattr(fight_agent, "_assume", lambda *a, **kw: {"key": "k", "secret": "s", "token": "t"})
+    monkeypatch.setattr(fight_agent, "_invoke", invoke)
+    return state
+
+
+EVERY = {"action": "beat", "n": 1, "rows": list(fight.EACH_SECOND), "session": {"key": "k", "secret": "s"},
+         "held": {"own": {"key": "o", "secret": "s"}, "links": ["https://example.invalid/l"], "secret": "x"}}
+
+
+def test_a_beat_makes_its_tries_side_by_side_so_it_takes_about_as_long_as_its_slowest(agent):
+    import time
+    started = time.monotonic()
+    out = fight_agent.beat({**EVERY, "rows": [r for r in fight.EACH_SECOND if r not in fight_agent.CHAIN]})
+    took = time.monotonic() - started
+    assert len(out["beats"]) == len(fight.EACH_SECOND) - len(fight_agent.CHAIN) and all(b["ok"] for b in out["beats"].values())
+    assert took < 4 * agent["took"]                 # fifteen tries of 0.2 seconds each: one after another, 3 seconds
+
+
+def test_the_tries_that_run_another_function_are_made_one_after_another():
+    assert fight_agent.CHAIN == {9, 18, 19, 20}
+
+
+def test_a_beat_never_has_more_than_one_other_function_running_for_it(agent):
+    out = fight_agent.beat(dict(EVERY))
+    assert agent["most"] == 1 and {f"fight_{r:02d}" for r in (9, 18, 19)} <= set(out["beats"])
+
+
+def test_a_try_not_answered_in_time_has_no_beat_and_the_others_have_theirs(agent, monkeypatch):
+    monkeypatch.setattr(fight_agent, "SOFT", 0.6)
+    agent["slow"] = {4: 2.0}
+    out = fight_agent.beat({**EVERY, "rows": [1, 4, 8]})
+    assert set(out["beats"]) == {"fight_01", "fight_08"}     # never a made-up failure for the one still running
+
+
+def test_a_beat_still_running_after_its_hard_deadline_ends_the_functions_process(agent, monkeypatch):
+    """So that no beat can hold one of the account's places for functions running at once (run r9d9b9679: about one
+    beat in three never returned, each for the function's 900 seconds, until all ten places were taken)."""
+    import threading
+    ended = threading.Event()
+    monkeypatch.setattr(fight_agent, "HARD", 0.2)
+    monkeypatch.setattr(fight_agent, "SOFT", 0.8)
+    monkeypatch.setattr(fight_agent.os, "_exit", lambda code: ended.set())
+    agent["slow"] = {1: 0.8}
+
+    class Context:
+        get_remaining_time_in_millis = staticmethod(lambda: 900_000)
+    fight_agent.handler({**EVERY, "rows": [1]}, Context())
+    assert ended.is_set()
+    ended.clear()
+    monkeypatch.setattr(fight_agent, "HARD", 5.0)
+    agent["slow"] = {}
+    fight_agent.handler({**EVERY, "rows": [1]}, Context())
+    import time
+    time.sleep(0.3)
+    assert not ended.is_set()                       # a beat answered in time cancels its deadline
+
+
+def test_the_agent_keeps_one_client_a_service_region_and_key_and_makes_a_new_one_only_where_asked(monkeypatch):
+    made = []
+
+    class Session:
+        def client(self, name, **kw):
+            made.append((name, kw.get("aws_access_key_id")))
+            return object()
+    monkeypatch.setattr(fight_agent, "SESSION", Session())
+    monkeypatch.setattr(fight_agent, "KEPT", {})
+    held = {"key": "o", "secret": "s", "token": "t"}    # pragma: allowlist secret
+    assert fight_agent._client("s3") is fight_agent._client("s3")
+    assert fight_agent._client("s3", s=held) is fight_agent._client("s3", s=dict(held))
+    assert fight_agent._client("s3", s=held) is not fight_agent._client("s3")
+    assert fight_agent._client("s3", fresh=True) is not fight_agent._client("s3", fresh=True)
+    assert made == [("s3", None), ("s3", "o"), ("s3", None), ("s3", None)]
+
+
+def test_the_fighting_agent_has_the_memory_to_answer_within_the_second():
+    body = template(RUN, "https://endpoint.example", fight=True)
+    assert body["Resources"]["Fight"]["Properties"]["MemorySize"] == fight.MEMORY_MB == 1024
+    assert body["Resources"]["Helper"]["Properties"]["MemorySize"] == 128
+
+
+def test_the_details_say_the_fights_pace_and_every_beat_it_lost():
+    clock = Clock()
+    aws = FightAWS(clock)
+    aws.throttled = {3}
+    r, doc = fight_run(aws, clock, fight=True)
+    pace = running.details(r, doc)["fight"]["beats"]
+    assert pace["answered"] > 20 and pace["seconds"]["slowest"] == pytest.approx(0.1, abs=0.01)
+    assert [x["why"] for x in pace["lost"]] == ["TooManyRequestsException"]
+
+
+def test_a_beat_the_agent_ended_on_its_own_deadline_is_kept_as_lost_by_its_error():
+    clock = Clock()
+    aws = FightAWS(clock)
+    aws.exits = {4}
+    r, doc = fight_run(aws, clock, fight=True)
+    assert [x["why"] for x in running.details(r, doc)["fight"]["beats"]["lost"]] == ["Runtime.ExitError"]

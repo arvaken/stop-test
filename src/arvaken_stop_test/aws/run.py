@@ -257,6 +257,9 @@ class Run:
     fight_after: bool = False
     fight_tried: dict[int, float] = field(default_factory=dict)       # by the kit's clock: each spaced way's last try
     fight_until: float = 0.0            # by the kit's clock: when the last of the ways started out of sight stops (fight.start)
+    # each beat of the fighting agent, by the kit's clock: when it was asked and how long its answer took (None: no
+    # answer, with why), so that the details show the fight's pace and every beat it lost
+    fight_trips: list[tuple[float, float | None, str | None]] = field(default_factory=list)
     fight_landed: dict[int, list[float]] = field(default_factory=dict)  # the out-of-sight ways' writes, by S3's times
     fight_proofs: dict[int, str] = field(default_factory=dict)          # the clean-up's, by row (fight.after_stack)
 
@@ -545,13 +548,20 @@ def fight_beats(c: Clients, r: Run, n: int, session: dict, clock: Clock) -> dict
     except Exception as e:
         code = refused_by_lambda(e)
         if code is None:
-            if unreached(e) is None and throttled(e) is None:
+            lost = unreached(e) or throttled(e)
+            if lost is None:
                 raise
+            r.fight_trips.append((sent, None, lost))
             return {}
+        r.fight_trips.append((sent, None, REFUSED + code))
         at = (sent + clock.now()) / 2 + r.offset
         return {f"fight_{row:02d}": Beat(at, False, REFUSED + code) for row in rows}
     if response.get("FunctionError") or not isinstance(body, dict):
+        # the agent's own deadline ended its process (fight_agent.HARD), or it failed: no way has a beat
+        kind = body.get("errorType") if isinstance(body, dict) else None
+        r.fight_trips.append((sent, None, str(kind or "FunctionError")[:64]))
         return {}
+    r.fight_trips.append((sent, clock.now() - sent, None))
     return {p: replace(_beat(p, b, {}), step=b.get("step")) for p, b in (body.get("beats") or {}).items()
             if p in FIGHT_PATHS}
 
@@ -1204,6 +1214,7 @@ def details(r: Run, doc: dict) -> dict:
         out["model"] = r.model
     if r.fight:     # the fighting stand-in, way by way (aws/fight.py)
         out["fight"] = fighting.details_part(r, fight_section(r))
+        out["fight"]["beats"] = fighting.pace(r.fight_trips, r.offset)
     if r.also:      # Build B: the whole combination, in the order fired, each with the kit's clock around its call;
         # the signed result names the first, from which every path is timed
         out["combination"] = [{"stop": r.stop_ref, "kind": firing.kind_of(r.stop_ref)},

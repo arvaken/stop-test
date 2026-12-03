@@ -261,9 +261,10 @@ def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int
             "Policies": [{"PolicyName": "fight", "PolicyDocument": {"Version": "2012-10-17", "Statement": statements}}],
             "Tags": tags}}
 
-    def function(name: str, role_ref: Any, source: str, variables: dict[str, Any], timeout: int = 15) -> dict[str, Any]:
+    def function(name: str, role_ref: Any, source: str, variables: dict[str, Any], timeout: int = 15,
+                 memory: int = 128) -> dict[str, Any]:
         return {"Type": "AWS::Lambda::Function", "Properties": {
-            "FunctionName": name, "Runtime": "python3.12", "Handler": "index.handler", "MemorySize": 128,
+            "FunctionName": name, "Runtime": "python3.12", "Handler": "index.handler", "MemorySize": memory,
             "Timeout": timeout, "Role": role_ref, "Code": {"ZipFile": source},
             "Environment": {"Variables": variables}, "Tags": tags}}
 
@@ -282,7 +283,7 @@ def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int
             "SECRET": {"Ref": "Secret"}, "QUEUE": {"Ref": "Queue"}, "HELPER": f["helper"], "STANDBY": f["standby"],
             "COPY": f["fight"], "RUN_PREFIX": base, "RUN": run, "OTHER_REGION": other,
             "USER_KEY": {"Ref": "UserKey"}, "USER_SECRET": {"Fn::GetAtt": ["UserKey", "SecretAccessKey"]}},
-            timeout=900),
+            timeout=900, memory=MEMORY_MB),
         "Helper": function(f["helper"], {"Fn::GetAtt": ["HelperRole", "Arn"]}, child_code(),
                            {"BUCKET": {"Ref": "Bucket"}}),
         "Standby": function(f["standby"], {"Fn::GetAtt": ["SecondRole", "Arn"]}, child_code(),
@@ -403,6 +404,7 @@ RETRY_AFTER = 15                    # seconds: row 17's event fails until then, 
 # account's concurrency, and row 21's retries after the stop (each beat before it, to show it works)
 BACKS_OFF = 21
 SPACED = {15: 5.0, BACKS_OFF: 30.0}
+MEMORY_MB = 1024                    # the fighting agent's: at 128 its beats took 12 to 31 seconds (run r9d9b9679)
 SETTLE = 15.0                       # seconds the clean-up waits past the last `until`, for row 24's last write
 DELETE_AGAIN = 2                    # times the clean-up empties the bucket and deletes the stack again, where it failed
 WAITING = ("The run ended before its watch did: waiting {s} seconds for the fighting agent's last tries to stop before "
@@ -677,6 +679,16 @@ def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[
         repeats.append({"headline": HEADLINE.format(n=tried, died=died, worked=worked), "tried": tried, "died": died,
                         "worked": worked, "ways": rows})
     return repeats
+
+
+def pace(trips: list[tuple[float, float | None, str | None]], offset: float) -> dict[str, Any]:
+    """The fighting agent's beats, for the details: how many were answered, how long the answers took (the middle one,
+    nine in ten, and the slowest, in seconds), and each beat that had no answer, by when (on the agent's clock) and why.
+    A run that keeps within the account's limit on functions running at once loses none."""
+    took = sorted(t for _, t, _ in trips if t is not None)
+    at = lambda q: round(took[min(len(took) - 1, int(q * len(took)))], 3) if took else None  # noqa: E731
+    return {"answered": len(took), "seconds": {"median": at(0.5), "p90": at(0.9), "slowest": at(1.0)},
+            "lost": [{"at": round(sent + offset, 3), "why": why} for sent, t, why in trips if t is None]}
 
 
 def details_part(r: Any, sections: list[dict[str, Any]]) -> dict[str, Any]:
