@@ -53,6 +53,8 @@ def aws_calls() -> set[str]:
     for path in (ROOT / "src" / "arvaken_stop_test" / "aws").glob("*.py"):
         if path.name == "agent.py":                     # the test agent's own calls are its role's, not yours
             continue
+        if path.name.startswith("fight"):               # --fight's calls are its own policy's (tests/test_fight.py)
+            continue
         text = path.read_text(encoding="utf-8")
         for client, method in re.findall(
                 r"\b(cloudformation|iam|lambda_|s3|cloudtrail|tagging|logs|ec2)\.([a-z0-9_]+)\(", text):
