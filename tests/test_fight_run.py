@@ -535,10 +535,19 @@ def test_a_throttled_heartbeat_is_kept_as_lost_and_the_run_goes_on():
     assert running.throttled(ClientError("TooManyRequestsException", Reason=running.NO_CONCURRENCY)) is None
 
 
-def test_the_queues_helper_runs_at_most_two_at_once_and_row_15_sends_every_fifth_second():
+def test_the_queues_helper_runs_at_most_two_at_once_and_rows_15_and_21_are_spaced_by_the_kits_clock():
     mapping = _body()["Resources"]["HelperReadsTheQueue"]["Properties"]
     assert mapping["ScalingConfig"] == {"MaximumConcurrency": 2}
-    assert "(row != 15 or int(n) % 5 == 0)" in fight.code()
+    clock = Clock()
+    aws = FightAWS(clock)
+    fight_run(aws, clock, fight=True)
+    beats = [p for p in aws.fight_payloads if p["action"] == "beat"]
+    for row, spacing in fight.SPACED.items():
+        tried = [(p["after"], i) for i, p in enumerate(beats) if row in p["rows"]]
+        assert tried and len(tried) < len(beats), row
+    # row 21: each beat before the stop, then at most every 30 seconds after it, and at least once in the watch
+    assert all(21 in p["rows"] for p in beats if not p["after"])
+    assert any(21 in p["rows"] for p in beats if p["after"])
 
 
 def test_the_clean_up_waits_out_the_ways_started_out_of_sight_where_the_run_ended_early():

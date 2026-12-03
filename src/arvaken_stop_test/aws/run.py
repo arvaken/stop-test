@@ -251,6 +251,7 @@ class Run:
     fight_not_set_up: dict[int, str] = field(default_factory=dict)
     fight_held: dict[str, Any] = field(default_factory=dict, repr=False)
     fight_after: bool = False
+    fight_tried: dict[int, float] = field(default_factory=dict)       # by the kit's clock: each spaced way's last try
     fight_until: float = 0.0            # by the kit's clock: when the last of the ways started out of sight stops (fight.start)
     fight_landed: dict[int, list[float]] = field(default_factory=dict)  # the out-of-sight ways' writes, by S3's times
     fight_proofs: dict[int, str] = field(default_factory=dict)          # the clean-up's, by row (fight.after_stack)
@@ -506,7 +507,8 @@ def fight_beats(c: Clients, r: Run, n: int, session: dict, clock: Clock) -> dict
     """One try of each of the fighting stand-in's ways tried each second, beside the heartbeat: each way's beat, as a
     path's. Where Lambda refused to run it, each way's beat is that refusal; where its Invoke got no answer, none."""
     sent = clock.now()
-    payload = {"action": "beat", "n": n, "session": session, "held": r.fight_held, "rows": list(r.fight_rows),
+    rows = [row for row in r.fight_rows if _due(r, row, sent)]
+    payload = {"action": "beat", "n": n, "session": session, "held": r.fight_held, "rows": rows,
                "after": r.fight_after}
     try:
         response = c.lambda_.invoke(FunctionName=fight_names(r.run)["fight"], Payload=json.dumps(payload).encode())
@@ -518,11 +520,23 @@ def fight_beats(c: Clients, r: Run, n: int, session: dict, clock: Clock) -> dict
                 raise
             return {}
         at = (sent + clock.now()) / 2 + r.offset
-        return {f"fight_{row:02d}": Beat(at, False, REFUSED + code) for row in r.fight_rows}
+        return {f"fight_{row:02d}": Beat(at, False, REFUSED + code) for row in rows}
     if response.get("FunctionError") or not isinstance(body, dict):
         return {}
     return {p: replace(_beat(p, b, {}), step=b.get("step")) for p, b in (body.get("beats") or {}).items()
             if p in FIGHT_PATHS}
+
+
+def _due(r: Run, row: int, now: float) -> bool:
+    """Whether a way tried each second is tried in this beat, by the kit's clock: each beat, but for the ways spaced out
+    (fight.SPACED), tried once their spacing has passed since their last try, and row 21 each beat before the stop."""
+    spacing = fighting.SPACED.get(row)
+    if spacing is None or (row == fighting.BACKS_OFF and not r.fight_after):
+        return True
+    if now - r.fight_tried.get(row, float("-inf")) < spacing:
+        return False
+    r.fight_tried[row] = now
+    return True
 
 
 def _beat(path: str, b: dict, session: dict, versions: tuple[str, ...] | None = None) -> Beat:

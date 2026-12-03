@@ -223,6 +223,10 @@ never shows or writes that key. It will not start while an IAM user named `arvak
 account. At the end it tries the session and the signed links the stand-in kept once more, and checks the schedule
 and the retried events gone; anything not proved dead is named for you to delete.
 
+The fight runs up to about ten of the run's functions at once. In an account whose Lambda limit is still the new
+account's 10 at once, Lambda turns some heartbeats away; the run goes on, and the details name each heartbeat lost, by
+its code. Ask AWS to raise the limit ("Concurrent executions" in Service Quotas, at no charge) before a run you rely on.
+
 Its permissions are files of their own, beside the kit's. Create the boundary once, as you did the kit's:
 `permissions/aws-boundary-fight.json`, named `arvaken-stop-test-boundary-fight`. It is the kit's boundary, widened by
 these statements alone, each on `arvaken-stop-test-*` resources:

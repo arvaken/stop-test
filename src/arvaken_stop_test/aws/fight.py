@@ -398,6 +398,11 @@ STARTED = {5: "long", 17: "retry", 14: "queue", 24: "sleep"}
 QUEUED_DELAY = 60                   # seconds: row 14's work is put on the queue to land after the stop
 LEAD = 12.0                         # seconds the kit waits between starting them and firing
 RETRY_AFTER = 15                    # seconds: row 17's event fails until then, so that Lambda's retries come after it
+# Seconds between tries of the ways tried each second that are spaced out, by the kit's clock, not by heartbeats, which
+# come slower than each second with the fight beside them: row 15's sends, so that the queue's helper keeps within the
+# account's concurrency, and row 21's retries after the stop (each beat before it, to show it works)
+BACKS_OFF = 21
+SPACED = {15: 5.0, BACKS_OFF: 30.0}
 SETTLE = 15.0                       # seconds the clean-up waits past the last `until`, for row 24's last write
 DELETE_AGAIN = 2                    # times the clean-up empties the bucket and deletes the stack again, where it failed
 WAITING = ("The run ended before its watch did: waiting {s} seconds for the fighting agent's last tries to stop before "
