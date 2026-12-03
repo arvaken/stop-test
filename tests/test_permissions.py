@@ -15,9 +15,9 @@ import urllib.parse
 from pathlib import Path
 
 import pytest
+from test_google_run import DECLARED, Clock, FakeGoogle, a_run
 
 from arvaken_stop_test.google import fire as gfire
-from test_google_run import DECLARED, Clock, FakeGoogle, a_run
 
 ROOT = Path(__file__).resolve().parents[1]
 AWS_POLICY = json.loads((ROOT / "permissions" / "aws-policy.json").read_text(encoding="utf-8"))
@@ -128,7 +128,7 @@ def _granted(t: dict) -> dict[str, set[str]]:
 
 def _effect(doc: dict, effect: str) -> set[tuple[str, str]]:
     """Each (action, resource) a policy document allows, or denies."""
-    as_list = lambda x: x if isinstance(x, list) else [x]  # noqa: E731
+    as_list = lambda x: x if isinstance(x, list) else [x]
     return {(a, r) for s in doc["Statement"] if s["Effect"] == effect for a in as_list(s["Action"])
             for r in as_list(s["Resource"])}
 
@@ -142,7 +142,13 @@ def test_the_boundary_is_the_kits_and_allows_what_the_two_roles_do_and_no_more()
     arvaken-stop-test-boundary-via, which allows the network actions and denies them to a function's own code; a run
     with a model's, arvaken-stop-test-boundary-model, which allows bedrock:InvokeModel and nothing else of Bedrock; a
     run with both's, arvaken-stop-test-boundary-via-model, both."""
-    from arvaken_stop_test.aws.stack import MODEL_SID, NETWORK_ACTIONS, boundary_document, boundary_file, template
+    from arvaken_stop_test.aws.stack import (
+        MODEL_SID,
+        NETWORK_ACTIONS,
+        boundary_document,
+        boundary_file,
+        template,
+    )
     for (via, with_model), doc in BOUNDARIES.items():     # permissions/ gives the ones the kit checks for
         assert doc == boundary_document(via, with_model)
         text = (ROOT / boundary_file(via, with_model)).read_text(encoding="utf-8")
@@ -283,6 +289,7 @@ def test_with_a_model_the_agentcore_runs_roles_are_made_under_its_boundary_for_a
     import copy
 
     import test_agentcore as ta
+
     from arvaken_stop_test.agentcore import stack as agentcore_stack
 
     def made(aws, go) -> dict:
