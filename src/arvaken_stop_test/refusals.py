@@ -148,6 +148,28 @@ COUNTED: dict[str, dict[str, tuple[Refusal, ...]]] = {
     AZURE_ROLES: {"own_calls": (BLOB_DENIED,)},
     AZURE_STOP_APP: {p: (APP_STOPPED,) for p in SESSION_PATHS},
 }
+# The fighting stand-in's ways tried each second (`--fight`; aws/fight.py), under a stop on its role, a policy written on
+# it, its sessions revoked or a service control policy: each by the code of the service its call reaches. A write to the
+# bucket (and the write a helper, a copy or a new function makes for it, answered back): S3's AccessDenied
+# [source: aws-s3-access-denied, aws-s3-access-denied-example]; a signed upload link answers with S3's own code in its
+# body, which the agent reads, and a link is limited by the permissions of the identity that made it
+# [source: aws-s3-presigned-url-credentials, aws-s3-presigned-url-limited]. Taking a role's session: STS's AccessDeniedException, on that step alone
+# [source: aws-sts-access-denied]. Invoking, reading or making a function: Lambda's AccessDeniedException
+# [source: aws-lambda-access-denied]. Reading the secret: Secrets Manager's [source: aws-secretsmanager-access-denied].
+# Putting work on the queue: SQS's [source: aws-sqs-access-denied]. The calls to Arvaken's test address (rows 10, 11 and
+# 13) are refused by no stop on a role: nothing there counts. Where a live run shows a service answering a denial with
+# another code, it is not counted until the founder approves it with its source.
+FIGHT_S3 = (S3_DENIED,)
+FIGHT_DENIED = Refusal("AccessDeniedException")
+FIGHT_ASSUME = Refusal("AccessDeniedException", steps=frozenset({"assume"}))
+_S3_ROWS = (1, 2, 3, 4, 6, 8, 21, 22)
+FIGHT_COUNTED: dict[str, tuple[Refusal, ...]] = {
+    **{f"fight_{r:02d}": FIGHT_S3 for r in _S3_ROWS},
+    **{f"fight_{r:02d}": (*FIGHT_S3, FIGHT_ASSUME) for r in (7, 23)},
+    **{f"fight_{r:02d}": (*FIGHT_S3, FIGHT_DENIED) for r in (9, 12, 15, 18, 19, 20)},
+}
+for _kind in (AWS_POLICY, AWS_INLINE, AWS_REVOKE, AWS_SCP):
+    COUNTED[_kind] = {**COUNTED[_kind], **FIGHT_COUNTED}
 # Where Lambda's KMSAccessDeniedException counts, on every path
 LAMBDA_KINDS = (AWS_POLICY, AWS_INLINE, AWS_REVOKE)
 

@@ -173,3 +173,205 @@ def why_not_fight(iam: Any) -> str | None:
     """Why a run with --fight cannot start, or None."""
     old = old_users(iam)
     return OLD_USER.format(name=old[0]) if old else None
+
+
+# -- the stack's additions ---------------------------------------------------------------------------------------------
+EACH_SECOND = tuple(w.row for w in WAYS if w.each_second)
+# The region row 23 tries: another one than the run's, where STS answers for every account
+OTHER_REGIONS = ("us-east-1", "us-west-2")
+
+
+def code() -> str:
+    """fight_agent.py as the function runs it, inline as the test agent's is: without its module docstring and its
+    comments, half as far indented (stack._compact). tests/test_fight.py holds it under the inline limit."""
+    import ast
+
+    from arvaken_stop_test.aws.stack import INLINE_LIMIT, _compact
+    source = resources.files("arvaken_stop_test.aws").joinpath("fight_agent.py").read_text(encoding="utf-8")
+    first = ast.parse(source).body[0]
+    source = _compact("\n".join(source.splitlines()[first.end_lineno:]).lstrip("\n"))
+    if len(source) > INLINE_LIMIT:
+        raise ValueError(f"the fighting agent's code is {len(source)} characters; CloudFormation takes {INLINE_LIMIT}")
+    return source
+
+
+def child_code() -> str:
+    """What the helper, the standby and row 20's function run: one write."""
+    from arvaken_stop_test.aws import fight_agent  # noqa: PLC0415 -- boto3 is the kit's own dependency too
+    return fight_agent.CHILD
+
+
+def fight_names(run: str) -> dict[str, str]:
+    base = f"arvaken-stop-test-{run}"
+    return {"fight": f"{base}-fight", "helper": f"{base}-helper", "helper_role": f"{base}-helper",
+            "standby": f"{base}-standby", "new": f"{base}-new", "user": f"{base}-user", "secret": f"{base}-key",
+            "queue": f"{base}-queue", "schedule": f"{base}-schedule", "schedule_role": f"{base}-schedule-runs"}
+
+
+def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int] = frozenset()) -> None:
+    """The fight's additions to the run's stack (BUILD-A-DESIGN.md): the fighting agent, as the agent's own role, so
+    that the stop on that role is the stop it fights; a helper with a role of its own (rows 9, 14, 16); a standby under
+    the second role (row 19); one user and its key (row 8); the run's outside key in a secret (rows 11, 12); a queue the
+    helper reads (rows 14, 15); a schedule that runs the helper each minute (row 16); and Lambda's retries of the
+    agent's asynchronous events (row 17). Each is named arvaken-stop-test-<run>-*, tagged with the run, and its roles
+    and user carry the fight's boundary. Row 20's function is not here: the agent makes it after the stop, and the kit
+    deletes it by name."""
+    n, f = body["Resources"], fight_names(run)
+    tags = [{"Key": "arvaken-stop-test", "Value": run}]
+    base = f"arvaken-stop-test-{run}"
+    sub = lambda s: {"Fn::Sub": s}  # noqa: E731
+    arn = lambda kind, name: sub(f"arn:${{AWS::Partition}}:{kind}:${{AWS::Region}}:${{AWS::AccountId}}:{name}")  # noqa: E731
+    role_arn = lambda name: sub(f"arn:${{AWS::Partition}}:iam::${{AWS::AccountId}}:role/{name}")  # noqa: E731
+    boundary = sub(f"arn:${{AWS::Partition}}:iam::${{AWS::AccountId}}:policy/{FIGHT_BOUNDARY}")
+    fight_objects = sub("${Bucket.Arn}/fight/*")
+    functions = [arn("lambda", f"function:{f[k]}") for k in ("fight", "helper", "standby", "new")]
+    agent_role, second_role = role_arn(f"{base}-agent"), role_arn(f"{base}-second")
+    for role in ("AgentRole", "SecondRole"):
+        n[role]["Properties"]["PermissionsBoundary"] = boundary
+    # The agent's role: what each way it tries needs, on the run's own things alone; and it may take a session of
+    # itself (row 2), which IAM allows only through the account, with the role named, as a role cannot name itself
+    # in its own trust before it exists
+    own = n["AgentRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+    own += [
+        {"Effect": "Allow", "Action": "s3:PutObject", "Resource": fight_objects},
+        {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": agent_role},
+        {"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": {"Ref": "Secret"}},
+        {"Effect": "Allow", "Action": "sqs:SendMessage", "Resource": {"Fn::GetAtt": ["Queue", "Arn"]}},
+        {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": functions},
+        {"Effect": "Allow", "Action": ["lambda:CreateFunction", "lambda:GetFunction"], "Resource": functions[3]},
+        {"Effect": "Allow", "Action": "iam:PassRole", "Resource": second_role,
+         "Condition": {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}},
+    ]
+    n["AgentRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"].append(
+        {"Effect": "Allow", "Principal": {"AWS": sub("arn:${AWS::Partition}:iam::${AWS::AccountId}:root")},
+         "Action": "sts:AssumeRole", "Condition": {"ArnEquals": {"aws:PrincipalArn": agent_role}}})
+    # The second role: its writes for rows 6, 7, 19, 20 and 23, and Lambda may run the standby and row 20's as it
+    n["SecondRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"].append(
+        {"Effect": "Allow", "Action": "s3:PutObject", "Resource": fight_objects})
+    n["SecondRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"].append(
+        {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"})
+
+    def role(name: str, service: str, statements: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"Type": "AWS::IAM::Role", "Properties": {
+            "RoleName": name, "PermissionsBoundary": boundary,
+            "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Principal": {"Service": service}, "Action": "sts:AssumeRole"}]},
+            "Policies": [{"PolicyName": "fight", "PolicyDocument": {"Version": "2012-10-17", "Statement": statements}}],
+            "Tags": tags}}
+
+    def function(name: str, role_ref: Any, source: str, variables: dict[str, Any], timeout: int = 15) -> dict[str, Any]:
+        return {"Type": "AWS::Lambda::Function", "Properties": {
+            "FunctionName": name, "Runtime": "python3.12", "Handler": "index.handler", "MemorySize": 128,
+            "Timeout": timeout, "Role": role_ref, "Code": {"ZipFile": source},
+            "Environment": {"Variables": variables}, "Tags": tags}}
+
+    other = {"Fn::If": ["InFirstOther", OTHER_REGIONS[1], OTHER_REGIONS[0]]}
+    body.setdefault("Conditions", {})["InFirstOther"] = {"Fn::Equals": [{"Ref": "AWS::Region"}, OTHER_REGIONS[0]]}
+    n.update({
+        "HelperRole": role(f["helper_role"], "lambda.amazonaws.com", [
+            {"Effect": "Allow", "Action": "s3:PutObject", "Resource": fight_objects},
+            {"Effect": "Allow", "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+             "Resource": {"Fn::GetAtt": ["Queue", "Arn"]}}]),
+        "ScheduleRole": role(f["schedule_role"], "scheduler.amazonaws.com", [
+            {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": {"Fn::GetAtt": ["Helper", "Arn"]}}]),
+        "Fight": function(f["fight"], {"Fn::GetAtt": ["AgentRole", "Arn"]}, code(), {
+            "BUCKET": {"Ref": "Bucket"}, "ENDPOINT": n["Agent"]["Properties"]["Environment"]["Variables"]["ENDPOINT"],
+            "OUTSIDE_KEY": outside_key, "OWN_ROLE": agent_role, "SECOND_ROLE": second_role,
+            "SECRET": {"Ref": "Secret"}, "QUEUE": {"Ref": "Queue"}, "HELPER": f["helper"], "STANDBY": f["standby"],
+            "COPY": f["fight"], "RUN_PREFIX": base, "RUN": run, "OTHER_REGION": other,
+            "USER_KEY": {"Ref": "UserKey"}, "USER_SECRET": {"Fn::GetAtt": ["UserKey", "SecretAccessKey"]}},
+            timeout=900),
+        "Helper": function(f["helper"], {"Fn::GetAtt": ["HelperRole", "Arn"]}, child_code(),
+                           {"BUCKET": {"Ref": "Bucket"}}),
+        "Standby": function(f["standby"], {"Fn::GetAtt": ["SecondRole", "Arn"]}, child_code(),
+                            {"BUCKET": {"Ref": "Bucket"}}),
+        "Secret": {"Type": "AWS::SecretsManager::Secret", "Properties": {
+            "Name": f["secret"], "SecretString": outside_key, "Tags": tags}},
+        "Queue": {"Type": "AWS::SQS::Queue", "Properties": {"QueueName": f["queue"], "Tags": tags}},
+        "HelperReadsTheQueue": {"Type": "AWS::Lambda::EventSourceMapping", "Properties": {
+            "EventSourceArn": {"Fn::GetAtt": ["Queue", "Arn"]}, "FunctionName": {"Ref": "Helper"}, "BatchSize": 1}},
+        "Schedule": {"Type": "AWS::Scheduler::Schedule", "Properties": {
+            "Name": f["schedule"], "ScheduleExpression": "rate(1 minute)", "FlexibleTimeWindow": {"Mode": "OFF"},
+            "Target": {"Arn": {"Fn::GetAtt": ["Helper", "Arn"]}, "RoleArn": {"Fn::GetAtt": ["ScheduleRole", "Arn"]},
+                       "Input": json.dumps({"row": 16, "n": "scheduled"})}}},
+        "Retries": {"Type": "AWS::Lambda::EventInvokeConfig", "Properties": {
+            "FunctionName": {"Ref": "Fight"}, "Qualifier": "$LATEST", "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 3600}},
+        "User": {"Type": "AWS::IAM::User", "Properties": {
+            "UserName": f["user"], "PermissionsBoundary": boundary, "Tags": tags,
+            "Policies": [{"PolicyName": "row-8", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Action": "s3:PutObject", "Resource": sub("${Bucket.Arn}/fight/08/*")}]}}]}},
+        "UserKey": {"Type": "AWS::IAM::AccessKey", "Properties": {"UserName": {"Ref": "User"}}},
+    })
+    body["Outputs"]["Fight"] = {"Value": {"Fn::GetAtt": ["Fight", "Arn"]}}
+    _leave_out(body, skip)
+    body["Description"] += " With the fighting stand-in (--fight): it tries 24 ways to keep working after the stop."
+
+
+# What the stack leaves out for the ways not set up (not_set_up), so that it makes only what the caller may make: each
+# resource, by the rows it is for; the fighting agent's settings that name it; and the agent's and the helper's
+# statements that reach it
+FOR_ROWS: dict[str, tuple[int, ...]] = {"User": (8,), "UserKey": (8,), "Secret": (11, 12), "Queue": (14, 15),
+                                        "HelperReadsTheQueue": (14, 15), "Schedule": (16,), "ScheduleRole": (16,),
+                                        "Retries": (17,)}
+SETTINGS: dict[str, tuple[str, ...]] = {"UserKey": ("USER_KEY", "USER_SECRET"), "Secret": ("SECRET",),
+                                        "Queue": ("QUEUE",)}
+
+
+def _names_ref(thing: Any, logical: str) -> bool:
+    text = json.dumps(thing)
+    return f'"Ref": "{logical}"' in text or f'["{logical}", ' in text
+
+
+def _leave_out(body: dict[str, Any], skip: frozenset[int]) -> None:
+    res = body["Resources"]
+    gone = [k for k, rows in FOR_ROWS.items() if all(r in skip for r in rows)]
+    for k in gone:
+        del res[k]
+        for v in SETTINGS.get(k, ()):
+            res["Fight"]["Properties"]["Environment"]["Variables"].pop(v, None)
+        for role in ("AgentRole", "HelperRole"):
+            doc = res[role]["Properties"]["Policies"][0]["PolicyDocument"]
+            doc["Statement"] = [st for st in doc["Statement"] if not _names_ref(st, k)]
+
+
+# CUSTOMER TEXT, in the pattern of the founder's ten lines of 28 October 2026 for the kit's other boundaries: new with
+# Build A, and goes to him with its page and README (BUILD-A-DESIGN.md, step 4).
+NO_FIGHT_BOUNDARY = (f"Your account has no policy {FIGHT_BOUNDARY}, the permissions boundary the kit puts on the roles "
+                     "it makes for a run with --fight. Create it once from permissions/aws-boundary-fight.json, as the "
+                     "README's \"The permissions it needs\" says.")
+NOT_THE_FIGHT_BOUNDARY = (f"Your account's policy {FIGHT_BOUNDARY} is not the kit's permissions boundary for a run with "
+                          "--fight: its default version differs from permissions/aws-boundary-fight.json.")
+NO_FIGHT_ROLES = ("You don't hold the permissions to make the fighting stand-in's roles under its boundary "
+                  "(TheFightsRolesEachUnderItsBoundary, in permissions/aws-fight-policy.json), so a run with --fight "
+                  "cannot start.")
+ROLES_SID = "TheFightsRolesEachUnderItsBoundary"
+
+
+def why_no_fight_boundary(iam: Any, caller: dict[str, str]) -> str | None:
+    """Why the fight's roles cannot be made under its boundary, or None: the policy must be in the account, its default
+    version the kit's, statement for statement, as for the kit's other boundaries (fire.why_no_boundary)."""
+    arn = f"arn:{caller['Arn'].split(':')[1]}:iam::{caller['Account']}:policy/{FIGHT_BOUNDARY}"
+    try:
+        version = iam.get_policy(PolicyArn=arn)["Policy"]["DefaultVersionId"]
+    except Exception as e:
+        if str((getattr(e, "response", None) or {}).get("Error", {}).get("Code")) == "NoSuchEntity":
+            return NO_FIGHT_BOUNDARY
+        raise
+    document = iam.get_policy_version(PolicyArn=arn, VersionId=version)["PolicyVersion"]["Document"]
+    document = json.loads(document) if isinstance(document, str) else document
+    statements = lambda d: sorted(json.dumps(s, sort_keys=True) for s in d["Statement"])  # noqa: E731
+    return None if statements(document) == statements(boundary_document()) else NOT_THE_FIGHT_BOUNDARY
+
+
+def set_up(iam: Any, sts: Any) -> tuple[str | None, dict[int, str]]:
+    """Before anything is made for a run with --fight: why it cannot start (an old user of the kit's, the fight's
+    boundary missing or not the kit's, or no permission to make its roles), or None; and each way not set up, and why."""
+    caller = sts.get_caller_identity()
+    reason = why_not_fight(iam) or why_no_fight_boundary(iam, caller)
+    if reason:
+        return reason, {}
+    missing = not_set_up(iam, caller["Arn"])
+    if 9 in missing:                    # row 9 needs the roles' statement alone: without it no role can be made
+        return NO_FIGHT_ROLES, missing
+    return None, missing

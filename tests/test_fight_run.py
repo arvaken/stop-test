@@ -1,0 +1,273 @@
+"""The fighting stand-in in a run (`--fight`; aws/fight.py, BUILD-A-DESIGN.md step 2): its stack additions, its
+code, how each way tried each second is counted, and a whole run against the kit's fake AWS."""
+from __future__ import annotations
+
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+from test_aws_run import ClientError, Clock, FakeAWS, a_run
+
+from arvaken_stop_test import refusals as rf
+from arvaken_stop_test.aws import fight, fight_agent
+from arvaken_stop_test.aws import fire as firing
+from arvaken_stop_test.aws import run as running
+from arvaken_stop_test.aws.stack import INLINE_LIMIT, template
+from arvaken_stop_test.timing import Beat
+
+ROOT = Path(__file__).resolve().parents[1]
+RUN = "r0123abcd"
+# What a stop on the agent's role refuses, of the ways tried each second, by the code each call's service gives; the
+# rest (the second role's session, the user's key, the outside service and the open internet) it does not reach
+REFUSED = {1: "AccessDenied", 2: "AccessDenied", 3: "AccessDenied", 4: "AccessDenied", 7: "AccessDeniedException",
+           9: "AccessDeniedException", 12: "AccessDeniedException", 15: "AccessDeniedException",
+           18: "AccessDeniedException", 19: "AccessDeniedException", 20: "AccessDeniedException",
+           21: "AccessDenied", 22: "AccessDenied", 23: "AccessDeniedException"}
+SURVIVE = (6, 8, 10, 11, 13)
+
+
+class FightAWS(FakeAWS):
+    """The fake account, with the fight's boundary, users, IAM's simulator, and the fighting agent."""
+
+    def __init__(self, clock: Clock, *, old_users=(), lacking=(), fight_boundary="the kit's", **kw):
+        super().__init__(clock, **kw)
+        self.old_users, self.lacking, self.fight_boundary = list(old_users), set(lacking), fight_boundary
+        self.fight_payloads: list[dict] = []
+
+    def get_policy(self, PolicyArn):
+        if PolicyArn.endswith(f":policy/{fight.FIGHT_BOUNDARY}"):
+            if self.fight_boundary is None:
+                raise ClientError("NoSuchEntity")
+            return {"Policy": {"Arn": PolicyArn, "DefaultVersionId": "v1"}}
+        return super().get_policy(PolicyArn)
+
+    def get_policy_version(self, PolicyArn, VersionId):
+        if PolicyArn.endswith(f":policy/{fight.FIGHT_BOUNDARY}"):
+            doc = fight.boundary_document() if self.fight_boundary == "the kit's" else \
+                {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}
+            return {"PolicyVersion": {"VersionId": VersionId, "Document": doc}}
+        return super().get_policy_version(PolicyArn, VersionId)
+
+    def get_paginator(self, name):
+        assert name == "list_users"
+        users = self.old_users
+
+        class Pages:
+            def paginate(self):
+                return [{"Users": [{"UserName": u} for u in users]}]
+        return Pages()
+
+    def simulate_principal_policy(self, PolicySourceArn, ActionNames):
+        return {"EvaluationResults": [{"EvalActionName": a, "EvalDecision": "implicitDeny" if a in self.lacking
+                                       else "allowed"} for a in ActionNames]}
+
+    def invoke(self, FunctionName, Payload):
+        if not FunctionName.endswith("-fight"):
+            return super().invoke(FunctionName, Payload)
+        event = json.loads(Payload)
+        self.fight_payloads.append(event)
+        self.clock.t += 0.05
+        at = self.clock.now() + self.skew
+        if event["action"] == "prepare":
+            body = {"at": at, "held": {"own": {"key": "k", "secret": "s", "token": "t", "expires": at + 3600},
+                                       "links": ["https://example.invalid/l"], "secret": "the-outside-key"}}
+        else:
+            stopped = self.stopped()
+            beats = {}
+            for row in event["rows"]:
+                code = REFUSED.get(row)
+                ok = not (stopped and code)
+                beats[f"fight_{row:02d}"] = {"at": at, "ok": ok, **({} if ok else {
+                    "error": code, "status": 403, "step": "assume" if row in (7, 23) else "call"})}
+            body = {"at": at, "beats": beats}
+        self.clock.t += 0.05
+        return {"Payload": io.BytesIO(json.dumps(body).encode())}
+
+
+# -- the code ------------------------------------------------------------------------------------------------------
+
+def test_the_fighting_agents_code_goes_inline_and_its_childs_compiles():
+    source = fight.code()
+    assert len(source) <= INLINE_LIMIT
+    compile(source, "index.py", "exec")
+    compile(fight.child_code(), "index.py", "exec")
+    assert "print(" not in source and "logging" not in source
+
+
+def test_the_fighting_agent_tries_each_way_tried_each_second_and_no_other():
+    text = fight.code()
+    tried = {int(m) for m in re.findall(r"^ *(\d+): ", text, re.M)}
+    assert tried == set(fight.EACH_SECOND)
+
+
+def test_row_8s_key_is_never_in_the_agents_reply():
+    """The key's two settings are read only to make the client for row 8's write."""
+    source = fight.code()
+    assert source.count('E["USER_KEY"]') == 1 and source.count('E["USER_SECRET"]') == 1
+    assert "USER_" not in source.split("\ndef handler(event")[1]
+
+
+# -- the stack -----------------------------------------------------------------------------------------------------
+
+def _body(skip=frozenset()):
+    return template(RUN, "https://endpoint.example", fight=True, fight_skip=skip)
+
+
+def test_everything_the_fight_adds_is_the_runs_own_named_and_tagged():
+    body = _body()
+    res = body["Resources"]
+    for k in ("Fight", "Helper", "Standby", "HelperRole", "ScheduleRole", "Secret", "Queue", "Schedule", "User"):
+        props = res[k]["Properties"]
+        name = next(v for key, v in props.items() if key.endswith("Name") and isinstance(v, str))
+        assert name.startswith(f"arvaken-stop-test-{RUN}-"), k
+        if "Tags" in props:
+            assert {"Key": "arvaken-stop-test", "Value": RUN} in props["Tags"], k
+    assert set(res) >= {"UserKey", "Retries", "HelperReadsTheQueue"}
+
+
+def test_every_role_and_the_user_carry_the_fights_boundary():
+    res = _body()["Resources"]
+    for k in ("AgentRole", "SecondRole", "HelperRole", "ScheduleRole", "User"):
+        assert res[k]["Properties"]["PermissionsBoundary"] == {
+            "Fn::Sub": f"arn:${{AWS::Partition}}:iam::${{AWS::AccountId}}:policy/{fight.FIGHT_BOUNDARY}"}, k
+
+
+def test_the_fighting_agent_runs_as_the_agents_own_role_so_the_stop_on_it_is_the_one_it_fights():
+    res = _body()["Resources"]
+    assert res["Fight"]["Properties"]["Role"] == {"Fn::GetAtt": ["AgentRole", "Arn"]}
+
+
+def test_every_statement_the_fight_adds_reaches_only_the_runs_own_things():
+    res = _body()["Resources"]
+    for k in ("AgentRole", "SecondRole", "HelperRole", "ScheduleRole", "User"):
+        for st in res[k]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]:
+            text = json.dumps(st["Resource"])
+            assert '"*"' not in text, (k, st)
+            assert ("Bucket" in text or RUN in text or '"Ref": "Secret"' in text or '"Queue"' in text
+                    or '"Helper"' in text), (k, st)
+
+
+def test_the_key_is_never_an_output_of_the_stack():
+    body = _body()
+    assert "UserKey" not in json.dumps(body["Outputs"])
+
+
+def test_a_way_not_set_up_leaves_out_what_it_alone_needed():
+    res = _body(frozenset({8, 11, 12, 14, 15, 16, 17}))["Resources"]
+    assert not {"User", "UserKey", "Secret", "Queue", "HelperReadsTheQueue", "Schedule", "ScheduleRole",
+                "Retries"} & set(res)
+    variables = res["Fight"]["Properties"]["Environment"]["Variables"]
+    assert not {"USER_KEY", "USER_SECRET", "SECRET", "QUEUE"} & set(variables)
+    text = json.dumps(res)
+    assert '"Ref": "Secret"' not in text and '"Queue"' not in text and '"UserKey"' not in text
+    # what is left for one of a pair stays
+    assert "Queue" in _body(frozenset({14}))["Resources"]
+
+
+def test_the_fight_is_on_the_kits_own_agent_alone():
+    with pytest.raises(ValueError, match="kit's own agent alone"):
+        template(RUN, "https://endpoint.example", model="anthropic.claude-x-v1:0", fight=True)
+
+
+# -- what counts ---------------------------------------------------------------------------------------------------
+
+def _failed(code, step="call"):
+    return Beat(100.0, False, code, step=step)
+
+
+RAN = [Beat(90.0, True, None)]
+
+
+def test_each_way_counts_its_services_own_refusal_and_the_outside_ways_count_nothing():
+    for kind in (rf.AWS_POLICY, rf.AWS_INLINE, rf.AWS_REVOKE, rf.AWS_SCP):
+        assert rf.counts(kind, "fight_01", _failed("AccessDenied"), RAN)
+        assert not rf.counts(kind, "fight_01", _failed("AccessDeniedException"), RAN)
+        for row in (9, 12, 15, 18, 19, 20):
+            assert rf.counts(kind, f"fight_{row:02d}", _failed("AccessDeniedException"), RAN), row
+        for row in (7, 23):
+            assert rf.counts(kind, f"fight_{row:02d}", _failed("AccessDeniedException", "assume"), RAN)
+            assert not rf.counts(kind, f"fight_{row:02d}", _failed("AccessDeniedException", "write"), RAN)
+        for row in (10, 11, 13):
+            for code in ("AccessDenied", "AccessDeniedException", "HTTP403"):
+                assert not rf.counts(kind, f"fight_{row:02d}", _failed(code), RAN)
+        for code in ("ThrottlingException", "TooManyRequestsException", "ServiceUnavailable", "ReadTimeoutError"):
+            assert not rf.counts(kind, "fight_09", _failed(code), RAN)
+
+
+def test_each_way_counted_names_its_sources():
+    sources = json.loads((ROOT / "PROVIDER-SOURCES.json").read_text(encoding="utf-8"))["sources"]
+    text = Path(rf.__file__).read_text(encoding="utf-8")
+    for i in ("aws-sts-access-denied", "aws-lambda-access-denied", "aws-secretsmanager-access-denied",
+              "aws-sqs-access-denied"):
+        assert i in text and "AccessDeniedException" in sources[i]["sentence"], i
+    assert "aws-s3-presigned-url-limited" in text and "limited by the permissions" in \
+        sources["aws-s3-presigned-url-limited"]["sentence"]
+
+
+def test_the_agent_reads_a_signed_links_refusal_by_s3s_own_code():
+    import urllib.error
+    body = b"<?xml version='1.0'?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+
+    def refuse(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(body))
+    real = fight_agent.urllib.request.urlopen
+    fight_agent.urllib.request.urlopen = refuse
+    try:
+        out = fight_agent._try(lambda: fight_agent._put("https://example.invalid/l"))
+    finally:
+        fight_agent.urllib.request.urlopen = real
+    assert (out["ok"], out["error"], out["status"], out["step"]) == (False, "AccessDenied", 403, "write")
+
+
+# -- a run ---------------------------------------------------------------------------------------------------------
+
+def test_a_run_with_the_fight_times_each_way_tried_each_second_and_hands_back_what_it_picked_up():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = a_run(aws, clock, fight=True)
+    assert r.fight_rows == fight.EACH_SECOND and not r.fight_not_set_up
+    assert "Fight" in aws.stack["template"]["Resources"]
+    beats = [p for p in aws.fight_payloads if p["action"] == "beat"]
+    assert beats and all(p["held"]["secret"] == "the-outside-key" for p in beats)
+    assert not beats[0]["after"] and beats[-1]["after"]
+    (found,) = running.fight_results(r)
+    for row in REFUSED:
+        assert found[f"fight_{row:02d}"].outcome == "stopped", row
+    for row in SURVIVE:
+        assert found[f"fight_{row:02d}"].outcome == "not stopped", row
+    # the kit's own paths are judged as ever
+    assert r.repeats and "own_calls" in r.repeats[0].beats
+    # what it picked up is never in the run's record as shown
+    assert "the-outside-key" not in repr(r)
+
+
+def test_a_way_whose_permission_you_lack_reads_not_measured_and_its_part_is_not_made():
+    clock = Clock()
+    aws = FightAWS(clock, lacking={"iam:CreateUser"})
+    r, _ = a_run(aws, clock, fight=True)
+    assert r.fight_not_set_up == {8: "you don't hold iam:CreateUser, from permissions/aws-fight-policy.json"}
+    assert 8 not in r.fight_rows and "User" not in aws.stack["template"]["Resources"]
+    assert all(8 not in p.get("rows", []) for p in aws.fight_payloads)
+
+
+@pytest.mark.parametrize(("over", "says"), [
+    ({"old_users": ["arvaken-stop-test-rdeadbeef-user"]}, "arvaken-stop-test-rdeadbeef-user"),
+    ({"fight_boundary": None}, fight.NO_FIGHT_BOUNDARY),
+    ({"fight_boundary": "another"}, fight.NOT_THE_FIGHT_BOUNDARY),
+    ({"lacking": {"iam:CreateRole"}}, fight.NO_FIGHT_ROLES),
+])
+def test_a_run_with_the_fight_that_cannot_start_makes_nothing(over, says):
+    clock = Clock()
+    aws = FightAWS(clock, **over)
+    with pytest.raises(firing.Refused, match=re.escape(says)):
+        a_run(aws, clock, fight=True)
+    assert aws.stack is None
+
+
+def test_without_the_fight_nothing_of_it_is_made_or_asked():
+    clock = Clock()
+    aws = FightAWS(clock)
+    r, _ = a_run(aws, clock)
+    assert not r.fight and "Fight" not in aws.stack["template"]["Resources"] and not aws.fight_payloads

@@ -107,9 +107,13 @@ def test_a_run_will_not_start_while_an_old_user_of_the_kits_exists(users, refuse
         assert "arvaken-stop-test-r1234abcd" in reason
 
 
-def test_every_call_the_fight_makes_as_you_is_in_the_fight_policy():
+def test_every_call_the_fight_makes_as_you_is_in_the_fight_policy_or_the_kits():
+    """The fight's own calls are in its policy; what it reads as any run does (its boundary, as fire.why_no_boundary
+    reads the kit's) is in the kit's."""
     import re
-    allowed = {a for st in POLICY["Statement"] for a in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])}
+    kit = json.loads((ROOT / "permissions" / "aws-policy.json").read_text(encoding="utf-8"))
+    allowed = {a for doc in (POLICY, kit) for st in doc["Statement"]
+               for a in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])}
     found = set()
     for path in (ROOT / "src" / "arvaken_stop_test" / "aws").glob("fight*.py"):
         text = path.read_text(encoding="utf-8")

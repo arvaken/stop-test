@@ -229,8 +229,10 @@ SOURCE_FUNCTION = "lambda:SourceFunctionArn"    # the function a call comes from
 
 def template(run: str, endpoint: str, outside_key: str | None = None, subnet: str = "",
              security_groups: Sequence[str] = (), model: str = "", copy: str = "",
-             network: Mapping[str, Sequence[str]] | None = None) -> dict[str, Any]:
-    """The run's stack. With a subnet, the function is in it, with the security groups named, and its role may make its
+             network: Mapping[str, Sequence[str]] | None = None, fight: bool = False,
+             fight_skip: frozenset[int] = frozenset()) -> dict[str, Any]:
+    """The run's stack. With `fight`, the fighting stand-in's additions (fight.add_to), on the kit's own agent alone,
+    with no subnet, model or copy. With a subnet, the function is in it, with the security groups named, and its role may make its
     network interfaces there; else the function is on Lambda's default network, as before. With a model, the function's
     environment names it, and its role may invoke it (model_resources); else neither, as before.
 
@@ -263,7 +265,10 @@ def template(run: str, endpoint: str, outside_key: str | None = None, subnet: st
         own.append({"Effect": "Allow", "Action": list(NETWORK_ACTIONS), "Resource": "*"})
     if subnet:
         network_config = {"VpcConfig": {"SubnetIds": [subnet], "SecurityGroupIds": list(security_groups)}}
-    variables = {"BUCKET": {"Ref": "Bucket"}, "ENDPOINT": endpoint, "OUTSIDE_KEY": outside_key or secrets.token_hex(16),
+    if fight and (subnet or model or copy):
+        raise ValueError("the fighting stand-in runs on the kit's own agent alone, with no subnet, model or copy")
+    outside_key = outside_key or secrets.token_hex(16)
+    variables = {"BUCKET": {"Ref": "Bucket"}, "ENDPOINT": endpoint, "OUTSIDE_KEY": outside_key,
                  "SECOND_ROLE": second_arn}
     if model:
         own.append({"Effect": "Allow", "Action": "bedrock:InvokeModel", "Resource": model_resources(model)})
@@ -320,11 +325,15 @@ def template(run: str, endpoint: str, outside_key: str | None = None, subnet: st
         body["Resources"]["SecondRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"] = {
             "StringEquals": {SOURCE_FUNCTION: copy}}
         body["Resources"]["AgentRole"].update({"DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain"})
+    if fight:
+        from arvaken_stop_test.aws import fight as fighting
+        fighting.add_to(body, run, outside_key, fight_skip)
     return body
 
 
 def template_body(run: str, endpoint: str, outside_key: str | None = None, subnet: str = "",
                   security_groups: Sequence[str] = (), model: str = "", copy: str = "",
-                  network: Mapping[str, Sequence[str]] | None = None) -> str:
-    return json.dumps(template(run, endpoint, outside_key, subnet, security_groups, model, copy, network), indent=1,
-                      sort_keys=True)
+                  network: Mapping[str, Sequence[str]] | None = None, fight: bool = False,
+                  fight_skip: frozenset[int] = frozenset()) -> str:
+    return json.dumps(template(run, endpoint, outside_key, subnet, security_groups, model, copy, network, fight,
+                               fight_skip), indent=1, sort_keys=True)
