@@ -304,7 +304,7 @@ def calls_for(window: float, repeats: int) -> int:
     return int(WARM_UP + repeats * (window + HOLD) + (repeats - 1) * RECOVERY)
 
 
-# CUSTOMER TEXT, new with Build B (BUILD-B-DESIGN.md): goes to the founder with the first real recipe
+# CUSTOMER TEXT: approved as written by the founder ("Approve as written", 12:07:50 UTC on 3 December 2026; FOR-APPROVAL-3.md)
 RECIPE_HELP = {
     "command": "find the fastest full stop: try your stops on the kit's test agent, alone and together",
     "stop": ("a stop to try, once for each: a managed policy's ARN, 'revoke' (revoke active sessions) or 'inline' (a "

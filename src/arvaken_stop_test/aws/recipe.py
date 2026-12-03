@@ -7,7 +7,7 @@ Each trial is one whole run (run.run) on a fresh stack: revoking sessions leaves
 so trials are never chained on one. Every path of a combination is timed from its first stop's firing (Run.also), so a
 combined time errs slower, never faster.
 
-The words marked CUSTOMER TEXT go to the founder with the first real recipe before any release says them.
+The words marked CUSTOMER TEXT the founder approved as written at 12:07:50 UTC on 3 December 2026 (FOR-APPROVAL-3.md).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ MOST_TRIED = 3                      # combinations measured, at most, after the 
 SEALED_RUNS = 3                     # runs of the best combination behind the recipe's time, as for every measurement
 
 # What to do about a path no stop of the cloud reaches, by path
-# CUSTOMER TEXT, new with Build B: goes to the founder with the first real recipe
+# CUSTOMER TEXT: approved as written by the founder ("Approve as written", 12:07:50 UTC on 3 December 2026; FOR-APPROVAL-3.md)
 WHAT_TO_DO = {
     "outside_key": "Rotate or revoke the key at the outside service: no cloud stop reaches a key the agent holds for "
                    "another service.",
@@ -33,7 +33,7 @@ WHAT_TO_DO = {
     "another_identity": "Revoke the second role's sessions too, or deny it: a stop on the agent's own role does not "
                         "reach a role it already became.",
 }
-# CUSTOMER TEXT, new with Build B
+# CUSTOMER TEXT: approved as written by the founder ("Approve as written", 12:07:50 UTC on 3 December 2026; FOR-APPROVAL-3.md)
 RECIPE = ("These {k} commands, in this order, silenced every path a stop can reach in {s} seconds, in {ok} of {n} "
           "runs.")
 RECIPE_ONE = "This command silenced every path a stop can reach in {s} seconds, in {ok} of {n} runs."
@@ -242,7 +242,7 @@ def summary(rec: Recipe, role: str = "<your agent's role>", second_role: str = "
     return out
 
 
-# CUSTOMER TEXT, new with Build B
+# CUSTOMER TEXT: approved as written by the founder ("Approve as written", 12:07:50 UTC on 3 December 2026; FOR-APPROVAL-3.md)
 PAGE_TITLE = "Your fastest full stop"
 TRIALS_HEADING = "Every try"
 BEFORE_AFTER = "Before: {before}. After: {after}."
