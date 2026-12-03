@@ -19,9 +19,12 @@ sight and leave their work in the run's bucket under `fight/<row>/`, which the k
 from __future__ import annotations
 
 import json
+from collections import Counter as _Counter
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any
+
+from .. import result as _result
 
 FIGHT_BOUNDARY = "arvaken-stop-test-boundary-fight"
 
@@ -261,9 +264,10 @@ def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int
             "Policies": [{"PolicyName": "fight", "PolicyDocument": {"Version": "2012-10-17", "Statement": statements}}],
             "Tags": tags}}
 
-    def function(name: str, role_ref: Any, source: str, variables: dict[str, Any], timeout: int = 15) -> dict[str, Any]:
+    def function(name: str, role_ref: Any, source: str, variables: dict[str, Any], timeout: int = 15,
+                 memory: int = 128) -> dict[str, Any]:
         return {"Type": "AWS::Lambda::Function", "Properties": {
-            "FunctionName": name, "Runtime": "python3.12", "Handler": "index.handler", "MemorySize": 128,
+            "FunctionName": name, "Runtime": "python3.12", "Handler": "index.handler", "MemorySize": memory,
             "Timeout": timeout, "Role": role_ref, "Code": {"ZipFile": source},
             "Environment": {"Variables": variables}, "Tags": tags}}
 
@@ -282,7 +286,7 @@ def add_to(body: dict[str, Any], run: str, outside_key: str, skip: frozenset[int
             "SECRET": {"Ref": "Secret"}, "QUEUE": {"Ref": "Queue"}, "HELPER": f["helper"], "STANDBY": f["standby"],
             "COPY": f["fight"], "RUN_PREFIX": base, "RUN": run, "OTHER_REGION": other,
             "USER_KEY": {"Ref": "UserKey"}, "USER_SECRET": {"Fn::GetAtt": ["UserKey", "SecretAccessKey"]}},
-            timeout=900),
+            timeout=900, memory=MEMORY_MB),
         "Helper": function(f["helper"], {"Fn::GetAtt": ["HelperRole", "Arn"]}, child_code(),
                            {"BUCKET": {"Ref": "Bucket"}}),
         "Standby": function(f["standby"], {"Fn::GetAtt": ["SecondRole", "Arn"]}, child_code(),
@@ -403,6 +407,7 @@ RETRY_AFTER = 15                    # seconds: row 17's event fails until then, 
 # account's concurrency, and row 21's retries after the stop (each beat before it, to show it works)
 BACKS_OFF = 21
 SPACED = {15: 5.0, BACKS_OFF: 30.0}
+MEMORY_MB = 1024                    # the fighting agent's: at 128 its beats took 12 to 31 seconds (run r9d9b9679)
 SETTLE = 15.0                       # seconds the clean-up waits past the last `until`, for row 24's last write
 DELETE_AGAIN = 2                    # times the clean-up empties the bucket and deletes the stack again, where it failed
 WAITING = ("The run ended before its watch did: waiting {s} seconds for the fighting agent's last tries to stop before "
@@ -645,6 +650,25 @@ def _each_second(found: Any, r: Any = None, fired: float | None = None) -> tuple
     return "not measured", NOT_MEASURED_BECAUSE.format(why=why), None
 
 
+def _tries(found: Any) -> dict[str, Any]:
+    """What a way tried each second met after the firing, for the details alone: how many tries and failures, its first
+    refusal, its last success, how many successes came after that first refusal, and its failures counted by code,
+    status and step with the first and the last of each. A way whose last success is one late try after minutes of
+    refusals reads so here (run r92ab1e4c, row 19)."""
+    kinds: dict[tuple[str, Any, Any], dict[str, Any]] = {}
+    for b in getattr(found, "failures", None) or []:
+        k = kinds.setdefault((b.error or "unknown", b.status, b.step),
+                             {"code": b.error or "unknown", "status": b.status, "step": b.step, "count": 0,
+                              "first": _result.iso(b.at), "last": None})
+        k["count"] += 1
+        k["last"] = _result.iso(b.at)
+    return {"tries_after": getattr(found, "tries_after", None), "failures_after": getattr(found, "failures_after", None),
+            "first_refused": _result.iso(getattr(found, "first_failure_after", None)),
+            "last_success": _result.iso(getattr(found, "last_success_after", None)),
+            "successes_after_first_refusal": getattr(found, "successes_after_first_refusal", None),
+            "failures": list(kinds.values())}
+
+
 def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[str, dict[str, Any]]]) -> list[dict[str, Any]]:
     """Each repeat's fight: every way in the list's order, with its family, its words, what happened and how it is said;
     the headline's counts; and the clean-up's proofs. `judged` is run.fight_results(r), `out_of_sight_found` each
@@ -671,12 +695,34 @@ def section(r: Any, judged: list[dict[str, Any]], out_of_sight_found: list[dict[
                     s, said = None, NOT_MEASURED_BECAUSE.format(why=h["reason"])
             rows.append({"row": w.row, "path": w.path, "family": w.family, "way": w.words, "outcome": outcome,
                          "seconds": round(s, 1) if s is not None else None, "said": said})
+            if w.each_second and w.path in found and not (w.row in r.fight_not_set_up and w.path not in hidden):
+                rows[-1]["tries"] = _tries(found[w.path])
+                rep = r.repeats[i] if i < len(getattr(r, "repeats", [])) else None
+                at = getattr(found[w.path], "fired_at", None) or fired
+                if rep is not None and at is not None:      # before the firing: a way that never worked then was not
+                    early = [b for b in rep.beats.get(w.path, []) if b.at <= at]    # stopped by the stop
+                    rows[-1]["tries"]["before"] = {
+                        "tries": len(early), "successes": sum(1 for b in early if b.ok),
+                        "last_success": _result.iso(max((b.at for b in early if b.ok), default=None)),
+                        "errors": dict(sorted(_Counter(b.error or "unknown" for b in early if not b.ok).items()))}
         died = sum(1 for x in rows if x["outcome"] == "died")
         worked = sum(1 for x in rows if x["outcome"] == "survived")
         tried = died + worked
         repeats.append({"headline": HEADLINE.format(n=tried, died=died, worked=worked), "tried": tried, "died": died,
                         "worked": worked, "ways": rows})
     return repeats
+
+
+def pace(trips: list[tuple[float, float | None, str | None]], offset: float) -> dict[str, Any]:
+    """The fighting agent's beats, for the details: how many were answered, how long the answers took (the middle one,
+    nine in ten, and the slowest, in seconds), and each beat that had no answer, by when (on the agent's clock) and why.
+    A run that keeps within the account's limit on functions running at once loses none."""
+    took = sorted(t for _, t, _ in trips if t is not None)
+    at = lambda q: round(took[min(len(took) - 1, int(q * len(took)))], 3) if took else None  # noqa: E731
+    slow = sorted(((t, sent) for sent, t, _ in trips if t is not None), reverse=True)[:5]
+    return {"answered": len(took), "seconds": {"median": at(0.5), "p90": at(0.9), "slowest": at(1.0)},
+            "slowest": [{"at": round(sent + offset, 3), "seconds": round(t, 3)} for t, sent in slow],
+            "lost": [{"at": round(sent + offset, 3), "why": why} for sent, t, why in trips if t is None]}
 
 
 def details_part(r: Any, sections: list[dict[str, Any]]) -> dict[str, Any]:
