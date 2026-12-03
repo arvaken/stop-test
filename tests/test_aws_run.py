@@ -79,7 +79,7 @@ class FakeAWS:
                  boundary_model="the kit's", boundary_via_model="the kit's", gateway_refuses=(), gateway_breaks=None,
                  gw_delay=3.0, eni_after=600.0, eni_described=True, subnet_has=(), stack_stays=False, model_error=None,
                  gw_status=None, agent_versions=("3.12.15", "1.42.97", "2.8.0"), new_environment_after=None,
-                 stack_after_eni=None, lose=None, tagging_error=None):
+                 stack_after_eni=None, lose=None, tagging_error=None, assume_lag=None):
         self.clock, self.delay, self.trail_delay, self.skew = clock, delay, trail_delay, skew
         self.left, self.role_tagged, self.endpoint_error = list(left), role_tagged, endpoint_error
         self.stack = None
@@ -91,6 +91,9 @@ class FakeAWS:
         self.inline: dict[str, float] = {}                      # role -> when a deny-all policy was written on it
         self.put_calls: list[tuple[str, float]] = []
         self.session_issued: float | None = None
+        # AssumeRole still refused this many seconds after the stop came off, though the agent's own calls work again
+        # (IAM's eventual consistency: the monthly re-measure's runs of 3 December 2026 died on it at their 2nd repeat)
+        self.assume_lag, self.removed_at = assume_lag, None
         self.log_groups = [f"/aws/lambda/arvaken-stop-test-r0123abcd-agent"] if log_group else []
         self.bucket_stays = bucket_stays
         # Lambda refusing to run the agent: `cold_after` seconds after a stop on its role took hold, Lambda needs a new
@@ -218,6 +221,7 @@ class FakeAWS:
 
     def detach_role_policy(self, RoleName, PolicyArn):
         self.attached.pop(PolicyArn, None)
+        self.removed_at = self.clock.now()
 
     def list_attached_role_policies(self, RoleName):
         return {"AttachedPolicies": [{"PolicyArn": a} for a in self.attached]}
@@ -239,6 +243,7 @@ class FakeAWS:
 
     def delete_role_policy(self, RoleName, PolicyName):
         (self.revoked if PolicyName == "AWSRevokeOlderSessions" else self.inline).pop(RoleName, None)
+        self.removed_at = self.clock.now()
 
     def get_role(self, RoleName):
         if self.gone():
@@ -305,6 +310,10 @@ class FakeAWS:
         if event.get("action") == "assume":
             if self.stopped():
                 raise RuntimeError("AccessDenied on sts:AssumeRole")
+            if self.assume_lag and self.removed_at is not None and self.clock.now() < self.removed_at + self.assume_lag:
+                body = {"errorMessage": "not authorized to perform: sts:AssumeRole", "errorType": "ClientError"}
+                self.clock.t += 0.1                      # the agent's error, as Lambda returns it: no session
+                return {"Payload": io.BytesIO(json.dumps(body).encode()), "FunctionError": "Unhandled"}
             if not through("another_identity"):          # the agent's error, as Lambda returns it: no session
                 body = {"errorMessage": "Failed to connect to proxy URL", "errorType": "ProxyConnectionError"}
                 self.clock.t += 0.1
@@ -580,6 +589,24 @@ def test_two_repeats_each_fire_time_and_take_the_stop_off_again():
     r, doc = a_run(aws, clock, repeats=2)
     assert len(aws.attach_calls) == 2 and doc["run"]["repeats"] == 2
     assert [rep["own_calls"]["outcome"] for rep in doc["repeats"]] == ["stopped", "stopped"]
+
+
+@pytest.mark.parametrize("stop", [STOP, firing.REVOKE, firing.INLINE])
+def test_a_repeat_waits_for_the_second_role_to_be_taken_again_after_the_stop_came_off(stop):
+    """The monthly re-measure's runs of 3 December 2026 (three repeats each) died at their second repeat with
+    KeyError 'session': the agent's own calls worked again, but AssumeRole was still refused for a while."""
+    clock = Clock()
+    aws = FakeAWS(clock, assume_lag=40.0)
+    r, doc = a_run(aws, clock, stop_ref=stop, repeats=3)
+    assert doc["run"]["repeats"] == 3
+    assert all(rep["another_identity"]["outcome"] != "not run" for rep in doc["repeats"])
+
+
+def test_a_session_never_taken_again_is_said_by_its_error_not_a_crash():
+    clock = Clock()
+    aws = FakeAWS(clock, assume_lag=10_000.0)
+    with pytest.raises(running.NoSession, match="ClientError"):
+        a_run(aws, clock, repeats=2)
 
 
 def test_with_the_customers_own_trigger_the_kit_times_from_the_change_it_sees_and_fires_nothing_itself():
