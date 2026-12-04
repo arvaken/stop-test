@@ -22,6 +22,9 @@ from typing import Callable
 
 DUE_ENDPOINT = "https://ingest.arvaken.com"           # where your runner asks too (Arvaken's endpoint, its /v1/due)
 DUE_PATH = "/v1/due"
+# Named on every call to Arvaken. Python's own default name ("Python-urllib/3.x") is refused in front of Arvaken's app
+# before the app sees it (HTTP 403, "error code: 1010"), so a gate's answer never arrived.
+USER_AGENT = "arvaken-stop-test"
 KEY_ARN = re.compile(r"arn:aws:kms:[a-z0-9-]{1,30}:[0-9]{12}:key/[0-9a-f-]{36}")
 DUE, NOT_DUE, NO_ANSWER = 0, 3, 1
 
@@ -73,7 +76,7 @@ def ask(*, key_arn: str, engagement: str, endpoint: str = DUE_ENDPOINT, sign: Ca
 
 
 def _post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    request = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT, **headers}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=30) as r:   # noqa: S310 - Arvaken's https endpoint
             return r.status, r.read()

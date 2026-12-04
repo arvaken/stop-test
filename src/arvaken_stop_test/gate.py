@@ -37,7 +37,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Callable
 
-from arvaken_stop_test.due import DUE_ENDPOINT, KEY_ARN, kms_signer, _post
+from arvaken_stop_test.due import DUE_ENDPOINT, KEY_ARN, USER_AGENT, kms_signer, _post
 
 GATE_PATH = "/v1/gate"
 APP = "https://app.arvaken.com"
@@ -125,7 +125,8 @@ def question(*, key_arn: str, engagement: str, agent: str, on_no: str, run_ref: 
 
 def _get(url: str) -> tuple[int, bytes]:
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=30) as r:  # noqa: S310
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
+        with urllib.request.urlopen(request, timeout=30) as r:  # noqa: S310
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
