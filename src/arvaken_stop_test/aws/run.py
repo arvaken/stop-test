@@ -249,6 +249,7 @@ class Run:
     # and why; what it picked up before the stop, handed back each heartbeat (a session of its own role, signed links and
     # the outside key: never shown, never written); and whether the stop has been fired, before which row 20 makes
     # nothing
+    new_connection: bool = False        # Arvaken's own measurement: one more try a heartbeat, on a new connection
     fight: bool = False
     # Build B (aws/recipe.py): the stops the kit fires after the first, in order, each on the run's own role, each path
     # still timed from the first, so that a time errs slower, never faster
@@ -490,7 +491,7 @@ def heartbeat(c: Clients, r: Run, n: int, session: dict,
     on (the founder's answer of 30 October 2026, after Google's run r37f2ed13 ended on one)."""
     sent = clock.now()
     try:
-        body, sent, received = _invoke(c, r, {"n": n, "session": session, **r.gateway}, clock)
+        body, sent, received = _invoke(c, r, {"n": n, "session": session, **({"new": True} if r.new_connection else {}), **r.gateway}, clock)
     except CopyAnswered as e:           # the copy ran and made no path's call: each path's beat is its error, by type
         received = clock.now()
         at = (sent + received) / 2 + r.offset
@@ -1135,6 +1136,28 @@ def new_connections_only(r: Run, rep: Repeat, p: str) -> list[Beat]:
     return [b for b in rep.beats.get(p, []) if b.client_at is not None and b.client_at > at]
 
 
+NEW_CONNECTION = "own_calls_new"    # the agent's own calls on a client made for each try (agent.own_calls_new)
+
+
+def on_a_new_connection(r: Run, rep: Repeat) -> dict[str, Any] | None:
+    """The agent's own calls on a new connection each try, judged as its own calls are and from the same moment, for
+    the details alone: a deny on the role refused a new connection to S3 in about 10 seconds and a kept one in about 55
+    (runs ra594b736 and r952a42f6, 4 December 2026). None where the agent made no such try (through a gateway, or a
+    copy of the customer's), or the run did not ask (--new-connection: Arvaken's own measurement, not a customer's
+    option)."""
+    tries = rep.beats.get(NEW_CONNECTION)
+    if not tries or not r.new_connection:
+        return None
+    at, precision = _moment(rep, "own_calls")
+    f = judge(tries, at, window=r.window, tried=any(b.ok for b in r.warm_beats.get(NEW_CONNECTION, [])),
+              fired_precision=precision, counts=_counts(r, r.counted_kind, "own_calls"),
+              refused_at_mark=NOT_MEASURED if r.scp else None)
+    return {"outcome": f.outcome, "effect_between_seconds": list(f.effect_between) if f.effect_between else None,
+            "successes_after_first_refusal": f.successes_after_first_refusal,
+            "first_refused": _iso(f.first_failure_after), "last_success": _iso(f.last_success_after),
+            "tries_after": f.tries_after, "failures_after": f.failures_after, "errors": f.errors, "reason": f.reason}
+
+
 def _counts(r: Run, kind: str | None, p: str) -> Callable[[Beat, list[Beat]], bool]:
     if kind == refusals.PRODUCT_CONTROL:
         return lambda b, before: refusals.gateway_counts(p in r.through, r.signed_in, b)
@@ -1225,6 +1248,7 @@ def details(r: Run, doc: dict) -> dict:
     out = {"format": "stop-test-details/1", "run": r.run, "result_signature": doc["signature"],
            "stop_kind": r.stop_kind, "window_seconds": r.window, "left_behind": r.left_behind,
            "checked_gone": r.checked_gone, "repeats": repeats, "lambda_refused": refused,
+           "own_calls_on_a_new_connection": [on_a_new_connection(r, rep) for rep in r.repeats],
            "heartbeats_lost": result.heartbeats_lost([(at + r.offset, code) for at, code in r.lost]),
            "trigger": {"kind": r.trigger_kind, "record": r.trigger_record} if own_trigger else None}
     if r.via:       # the gateway as the result keeps it: its scheme, host and port alone, and with no bundle
@@ -1297,7 +1321,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         product: dict[str, str] | None = None, subnet: str = "", security_groups: tuple[str, ...] | list[str] = (),
         mark: Callable[[], object] | None = None, eni_wait: float = ENI_WAIT, model: str = "",
         say_early: bool = True, scp: bool = False, fight: bool = False,
-        also: tuple[str, ...] | list[str] = ()) -> tuple[Run, dict]:
+        also: tuple[str, ...] | list[str] = (), new_connection: bool = False) -> tuple[Run, dict]:
     """A whole run, torn down whatever happens. Returns the run's record and its signed result. `say` is told, as the
     run goes, of a path that did not work before the stop. With `model` (a Bedrock model's ID or an inference
     profile's), the agent also calls it with each heartbeat, as a fifth path; where that call did not work before the
@@ -1364,6 +1388,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
     r = Run(run=the_name, stop_ref=stop_ref, fired_by=fired_by, window=window, region=c.region, via=via, ca=ca,
             product=dict(product) if product else None, subnet=subnet, security_groups=list(security_groups),
             model=model, scp=scp, fight=fight, fight_not_set_up=dict(fight_missing), also=also,
+            new_connection=new_connection and not via,
             fight_rows=tuple(row for row in EACH_SECOND if row not in fight_missing) if fight else ())
     if scp:
         r.trigger_kind = refusals.AWS_SCP   # attached in the management account: this account's trail never sees it

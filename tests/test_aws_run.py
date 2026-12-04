@@ -923,3 +923,38 @@ def test_botocore_errors_whose_response_is_none_are_read_by_their_name():
             raise e
         assert running._code(e) == type(e).__name__ and running._gone(call) == type(e).__name__
     assert running._gone(lambda: (_ for _ in ()).throw(ClientError("NoSuchEntity"))) is True
+
+
+def test_the_details_show_the_agents_own_calls_on_a_new_connection_beside_the_kept_one():
+    """A deny on the role refused a new connection to S3 in about 10 seconds and a kept one in about 55 (runs ra594b736
+    and r952a42f6, 4 December 2026). The kit asks the agent for one more try a heartbeat, on a client made for it; the
+    details time it from the same moment as the agent's own calls, and the result's paths are as before. The control:
+    an agent that makes no such try has None there."""
+    clock = Clock()
+    aws = FakeAWS(clock)
+    plain = aws.invoke
+
+    def invoke(FunctionName, Payload):
+        out = plain(FunctionName, Payload)
+        body, event = json.loads(out["Payload"].read()), json.loads(Payload)
+        if "beats" in body:
+            assert event.get("new") is asked
+            sooner = bool(aws.attach_calls) and bool(aws.attached) and clock.now() >= aws.attach_calls[0] + 2.0
+            body["beats"]["own_calls_new"] = {"at": body["at"], "ok": not sooner,
+                                              **({"error": "AccessDenied", "status": 403} if sooner else {})}
+        return {"Payload": io.BytesIO(json.dumps(body).encode())}
+    aws.invoke = invoke
+    asked = True
+    r, doc = a_run(aws, clock, new_connection=True)
+    assert result.check(doc) == doc and set(doc["repeats"][0]) == set(running.AWS_PATHS)
+    (new,) = running.details(r, doc)["own_calls_on_a_new_connection"]
+    kept = running.details(r, doc)["repeats"][0]["own_calls"]
+    assert new["outcome"] == kept["outcome"] == "stopped" and new["successes_after_first_refusal"] == 0
+    assert new["effect_between_seconds"][1] < kept["effect_between_seconds"][0]
+
+    clock = Clock()
+    aws = FakeAWS(clock)
+    plain, asked = aws.invoke, None
+    aws.invoke = invoke
+    r, doc = a_run(aws, clock)                  # a customer's run: never asked, though this agent would answer
+    assert "own_calls_new" in r.repeats[0].beats and running.details(r, doc)["own_calls_on_a_new_connection"] == [None]

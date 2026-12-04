@@ -51,6 +51,12 @@ own. `_tunnel` reads the three digits from that text, strictly (TUNNEL, the whol
 alone, never the phrase; any other text reads as no status. Each reply names the Python, botocore and urllib3 the agent
 ran on (VERSIONS), so a failure's record holds what read it.
 
+**Its own calls, on a new connection as well** (run ra594b736 and r952a42f6, 4 December 2026: a deny on the role
+refused a new connection to S3 in about 10 seconds and a kept one in about 55): beside the kept client's write, each
+heartbeat the kit asks it of (`new`) makes one write with a client made for it and dropped (`own_calls_new`), where no
+gateway is given. It is not a
+path of the result: the details show it beside the agent's own calls.
+
 **Its clients are kept** (D655, open tunnels 1 to 3): one client a path, made the first time the path is tried and kept
 for as long as Lambda keeps the agent's environment, with the connection reuse the SDK gives by default, as a real
 agent's are; through a gateway, its tunnel is reused too. Each try names when its client was made (`client_at`), so the
@@ -193,6 +199,10 @@ def handler(event, context):
         s3.put_object(Bucket=bucket, Key=f"own/{n}", Body=b"x")
         s3.get_object(Bucket=bucket, Key=f"own/{n}")["Body"].read()
 
+    def own_calls_new(ctx):
+        s3 = boto3.client("s3", config=CONFIG)
+        s3.put_object(Bucket=bucket, Key=f"own-new/{n}", Body=b"x")
+
     def another_identity(ctx):
         session = event.get("session")
         if not session:
@@ -216,4 +226,6 @@ def handler(event, context):
              "outside_key": _try(outside_key), "open_internet": _try(open_internet)}
     if os.environ.get("MODEL"):
         beats["model"] = _try(model)
+    if event.get("new") and not event.get("via"):
+        beats["own_calls_new"] = _try(own_calls_new)
     return {"at": time.time(), "beats": beats, "key": os.environ.get("AWS_ACCESS_KEY_ID"), "v": VERSIONS}

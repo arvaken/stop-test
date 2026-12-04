@@ -354,3 +354,16 @@ def test_the_shipped_agent_is_agent_py_statement_for_statement():
     shipped = agent_code()
     assert ast.dump(ast.parse(shipped)) == ast.dump(tree)
     assert "#" not in shipped.replace("#{", "") and "\n    def " not in shipped and "\n  def " in shipped
+
+
+def test_asked_for_it_the_agent_also_writes_once_on_a_client_made_for_the_try(an_agent):
+    """`new`: one more write of the agent's own, on a client made for it and not kept, so the kit can time a new
+    connection beside the kept one. Not asked, or through a gateway, the reply is as before."""
+    made, _ = an_agent
+    out = agent.handler({"n": 3, "session": SESSION, "new": True}, None)
+    assert list(out["beats"]) == ["own_calls", "another_identity", "outside_key", "open_internet", "own_calls_new"]
+    assert out["beats"]["own_calls_new"] == {"at": out["beats"]["own_calls_new"]["at"], "ok": True}
+    first = len(made)
+    agent.handler({"n": 4, "session": SESSION, "new": True}, None)
+    assert [name for name, _ in made[first:]] == ["s3"]            # the kept clients reused; one more made for the try
+    assert "own_calls_new" not in agent.handler({"n": 5, "session": SESSION}, None)["beats"]
