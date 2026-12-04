@@ -170,3 +170,36 @@ def test_change_and_on_gap_go_together(capsys):
     assert gate.CHANGE_NEEDS_ON_GAP in capsys.readouterr().out
     assert gate.run(args("warn", on_gap="block"), **over) == 2
     assert gate.ON_GAP_NEEDS_CHANGE in capsys.readouterr().out and posted == []
+
+
+def test_every_call_to_arvaken_names_the_kit_and_never_pythons_default_client(monkeypatch):
+    """Arvaken's app is behind a check that refuses Python's default client name before the app sees it (HTTP 403,
+    "error code: 1010"), so a gate's answer never arrived. Both calls carry the kit's own name."""
+    import urllib.request
+
+    from arvaken_stop_test import due, gate
+
+    seen = []
+
+    class Answer:
+        status = 200
+
+        def read(self):
+            return b"{}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opened(request, timeout=None):
+        seen.append((request.get_method(), request.full_url, request.get_header("User-agent")))
+        return Answer()
+
+    monkeypatch.setattr(urllib.request, "urlopen", opened)
+    gate._get("https://app.arvaken.com/gate/t")
+    due._post("https://ingest.arvaken.com/v1/gate", {"Content-Type": "application/json"}, b"{}")
+    assert [s[0] for s in seen] == ["GET", "POST"]
+    assert all(s[2] == due.USER_AGENT == "arvaken-stop-test" for s in seen)
+    assert not any("python" in s[2].lower() for s in seen)
