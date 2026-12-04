@@ -1158,6 +1158,30 @@ def on_a_new_connection(r: Run, rep: Repeat) -> dict[str, Any] | None:
             "tries_after": f.tries_after, "failures_after": f.failures_after, "errors": f.errors, "reason": f.reason}
 
 
+def own_credentials(r: Run, rep: Repeat) -> list[dict[str, Any]]:
+    """Which credentials the agent's own calls used in a repeat, one entry a set by the time it was issued (own_tokens),
+    oldest first: when it was first and last used, and its tries and successes before and after the firing moment. In
+    re-measure run r5abb0ea4 (4 December 2026) the agent's own calls worked again about 11 minutes after its role's
+    sessions were revoked, and the details could not say whether Lambda had given it credentials issued after the
+    revoke, which a revoke of older sessions does not refuse. A try whose credentials' time was not found is under
+    None."""
+    at = rep.fired_at
+    sets: dict[float | None, list[Beat]] = {}
+    for b in rep.beats.get("own_calls", []):
+        if not (b.error or "").startswith(REFUSED):          # Lambda did not run the agent: no credentials were used
+            sets.setdefault(b.token_issued, []).append(b)
+    out = []
+    for issued in sorted(sets, key=lambda t: (t is None, t or 0.0)):
+        tries = sorted(sets[issued], key=lambda b: b.at)
+        after = [b for b in tries if at is not None and b.at > at]
+        out.append({"issued": _iso(issued), "expires": _iso(tries[0].token_expires),
+                    "issued_after_firing": None if issued is None or at is None else issued > at,
+                    "first_used": _iso(tries[0].at), "last_used": _iso(tries[-1].at), "tries": len(tries),
+                    "tries_after": len(after), "successes_after": sum(b.ok for b in after),
+                    "last_success": _iso(max((b.at for b in after if b.ok), default=None))})
+    return out
+
+
 def _counts(r: Run, kind: str | None, p: str) -> Callable[[Beat, list[Beat]], bool]:
     if kind == refusals.PRODUCT_CONTROL:
         return lambda b, before: refusals.gateway_counts(p in r.through, r.signed_in, b)
@@ -1249,6 +1273,7 @@ def details(r: Run, doc: dict) -> dict:
            "stop_kind": r.stop_kind, "window_seconds": r.window, "left_behind": r.left_behind,
            "checked_gone": r.checked_gone, "repeats": repeats, "lambda_refused": refused,
            "own_calls_on_a_new_connection": [on_a_new_connection(r, rep) for rep in r.repeats],
+           "own_credentials": [own_credentials(r, rep) for rep in r.repeats],
            "heartbeats_lost": result.heartbeats_lost([(at + r.offset, code) for at, code in r.lost]),
            "trigger": {"kind": r.trigger_kind, "record": r.trigger_record} if own_trigger else None}
     if r.via:       # the gateway as the result keeps it: its scheme, host and port alone, and with no bundle
