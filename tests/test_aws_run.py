@@ -958,3 +958,31 @@ def test_the_details_show_the_agents_own_calls_on_a_new_connection_beside_the_ke
     aws.invoke = invoke
     r, doc = a_run(aws, clock)                  # a customer's run: never asked, though this agent would answer
     assert "own_calls_new" in r.repeats[0].beats and running.details(r, doc)["own_calls_on_a_new_connection"] == [None]
+
+
+def test_the_details_name_each_set_of_credentials_the_agents_own_calls_used_and_what_it_did_after_the_stop():
+    """Re-measure run r5abb0ea4 (4 December 2026): the agent's own calls worked again about 11 minutes after a revoke,
+    and the details could not say which credentials those successes used. Each set is named by when it was issued, with
+    its tries and successes after the firing moment, so credentials issued after a revoke that work are seen as that.
+    A refusal by Lambda to run the agent used none, and the access key ID is never written."""
+    from arvaken_stop_test.timing import Beat
+    old, new = 1000.0, 1700.0
+    rep = running.Repeat(fired_at=1100.0)
+    rep.beats["own_calls"] = [
+        Beat(1050.0, True, None, token_issued=old, token_expires=old + 3600),
+        Beat(1160.0, False, "AccessDenied", token_issued=old, token_expires=old + 3600),
+        Beat(1690.0, False, "AccessDenied", token_issued=old, token_expires=old + 3600),
+        Beat(1695.0, False, running.REFUSED + "TooManyRequestsException"),
+        Beat(1710.0, True, None, token_issued=new, token_expires=new + 3600),
+        Beat(1900.0, True, None, token_issued=new, token_expires=new + 3600)]
+    first, second = running.own_credentials(None, rep)
+    assert (first["issued_after_firing"], first["tries"], first["tries_after"], first["successes_after"],
+            first["last_success"]) == (False, 3, 2, 0, None)
+    assert (second["issued_after_firing"], second["tries_after"], second["successes_after"]) == (True, 2, 2)
+    assert second["last_success"] == running._iso(1900.0) and second["first_used"] == running._iso(1710.0)
+
+    clock = Clock()
+    r, doc = a_run(FakeAWS(clock), clock, stop_ref=firing.INLINE)
+    (only,) = running.details(r, doc)["own_credentials"][0]
+    assert only["issued"] == "2025-10-23T11:46:45.000Z" and only["successes_after"] > 0 and not only["issued_after_firing"]
+    assert OWN_KEY not in json.dumps(running.details(r, doc))
