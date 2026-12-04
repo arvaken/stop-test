@@ -1375,6 +1375,9 @@ def _main(argv: list[str] | None = None) -> int:
         # Arvaken's own measurement of a service control policy (plan H.2), not a customer's option: with
         # --own-trigger, the founders press Enter and attach the SCP in the management account at once
         a.add_argument("--scp-mark", action="store_true", help=argparse.SUPPRESS)
+        # Arvaken's own measurement, not a customer's option: each heartbeat, the test agent also writes once on a
+        # client made for the try, and the details time that new connection beside the kept one (4 December 2026)
+        a.add_argument("--new-connection", action="store_true", help=argparse.SUPPRESS)
         a.add_argument("--inline-deny", action="store_true",
                        help="the stop is a policy written on the agent's role, denying every action")
         a.add_argument("--fight", action="store_true", help=FIGHT_HELP)
@@ -1661,7 +1664,8 @@ def _main(argv: list[str] | None = None) -> int:
                              repeats=args.repeats, run_name=run_name, say=print, via=args.via, ca=ca, product=product,
                              subnet=args.subnet, security_groups=tuple(args.security_group),
                              mark=(lambda: input(running.MARK_PROMPT)) if args.via or args.scp_mark else None,
-                             model=args.model, scp=args.scp_mark, fight=args.fight)
+                             model=args.model, scp=args.scp_mark, fight=args.fight,
+                             new_connection=args.new_connection)
     except running.NotStarted as e:     # why was said as it happened; then what the teardown left, as `clean` says it
         print("Nothing the kit made is left." if not e.run.left_behind else
               "Left for you to delete:\n" + "\n".join(e.run.left_behind))
