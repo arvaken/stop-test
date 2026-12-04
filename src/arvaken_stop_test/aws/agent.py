@@ -201,7 +201,7 @@ def handler(event, context):
 
     def own_calls_new(ctx):
         s3 = boto3.client("s3", config=CONFIG)
-        s3.put_object(Bucket=bucket, Key=f"own-new/{n}", Body=b"x")
+        s3.put_object(Bucket=bucket, Key=f"own/new-{n}", Body=b"x")
 
     def another_identity(ctx):
         session = event.get("session")

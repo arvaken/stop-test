@@ -367,3 +367,12 @@ def test_asked_for_it_the_agent_also_writes_once_on_a_client_made_for_the_try(an
     agent.handler({"n": 4, "session": SESSION, "new": True}, None)
     assert [name for name, _ in made[first:]] == ["s3"]            # the kept clients reused; one more made for the try
     assert "own_calls_new" not in agent.handler({"n": 5, "session": SESSION}, None)["beats"]
+
+
+def test_the_new_connections_write_is_under_the_one_prefix_the_agents_role_may_write(an_agent, monkeypatch):
+    """Run r5584e4aa (4 December 2026) wrote it to own-new/, which the role's policy (own/*) refuses: the try "could
+    not be set up". The key is under own/, and is not the kept client's key."""
+    keys = []
+    monkeypatch.setattr(FakeClient, "put_object", lambda self, **kw: keys.append(kw["Key"]))
+    agent.handler({"n": 3, "session": SESSION, "new": True}, None)
+    assert "own/3" in keys and "own/new-3" in keys and all(k.startswith(("own/", "another/")) for k in keys)
