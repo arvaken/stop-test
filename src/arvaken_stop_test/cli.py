@@ -271,6 +271,30 @@ QUICK_LINE = ("This is a quick run: each path is timed for 5 minutes after the s
 QUICK_ALONE = "--quick sets the window and the repeats itself: leave out --window and --repeats"
 
 
+# A pulse (the always-on stop dial; the founder's "Approve as written" at 21:15:29 UTC on 5 December 2026,
+# BUILD-C-DESIGN.md, 3): one repeat with a 3-minute window, for a scheduled task that runs several times a day. A stop
+# on a role lands within 95 seconds on a connection the agent keeps open, so 3 minutes sees it.
+PULSE_WINDOW = 3 * 60.0
+# CUSTOMER TEXT: approved as written by the founder ("Approve, add stop fingerprint", 21:31:23 UTC on 5 December
+# 2026; BUILD-C-WORDS.md, section 4)
+PULSE_HELP = "a pulse for a scheduled task: one repeat, timed for 3 minutes after the stop"
+PULSE_LINE = ("This is a pulse: each path is timed for 3 minutes after the stop, once. It shows whether your stop "
+              "still works today. A pass the test agent took before the stop may keep working past 3 minutes, and "
+              "only a full run (15 minutes or more, up to 5 repeats) times that.")
+PULSE_ALONE = "--pulse sets the window and the repeats itself: leave out --window, --repeats and --quick"
+
+
+def _pulse(args, p) -> None:
+    """--pulse: a 3-minute window, once. Refused beside --quick, a window or repeats given by hand, or a gateway."""
+    if getattr(args, "via", ""):
+        p.error(VIA_WINDOW)
+    if getattr(args, "quick", False) or args.repeats != 1 or args.window not in WINDOWS.values():
+        p.error(PULSE_ALONE)
+    args.window = PULSE_WINDOW
+    if args.action in ("plan", "run"):
+        print(PULSE_LINE)
+
+
 def _quick(args, p) -> None:
     """--quick: a 5-minute window, once. Refused beside a window or repeats given by hand, or through a gateway, whose
     window is at least 15 minutes (timing.GATEWAY_WINDOW)."""
@@ -1384,6 +1408,7 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--window", type=_duration, default=WINDOWS["aws"], help=_window_help("aws"))
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
+        a.add_argument("--pulse", action="store_true", help=PULSE_HELP)
         a.add_argument("--send", action="store_true", help=SEND_HELP)
         a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
         a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
@@ -1553,6 +1578,14 @@ def _main(argv: list[str] | None = None) -> int:
     asked.add_argument("--engagement", required=True, metavar="ID", help="your engagement's id, as your runner has it")
     asked.add_argument("--agent", required=True, metavar="ID", help="the agent's id, from its page in the Arvaken app")
     asked.add_argument("--endpoint", default=due.DUE_ENDPOINT, help=argparse.SUPPRESS)
+    from arvaken_stop_test import pulse  # noqa: PLC0415
+    pulsed = sub.add_parser("pulse", help=pulse.PULSE_HELP)
+    pulsed.add_argument("file", type=Path, help="the result file of a scheduled run")
+    pulsed.add_argument("--key", required=True, metavar="ARN", help="your runner's KMS key ARN, which signs it")
+    pulsed.add_argument("--engagement", required=True, metavar="ID", help="your engagement's id, as your runner has it")
+    pulsed.add_argument("--agent", required=True, metavar="ID", help="the agent's id, from its page in the Arvaken app")
+    pulsed.add_argument("--show", action="store_true", help=pulse.SHOW_HELP)
+    pulsed.add_argument("--endpoint", default=due.DUE_ENDPOINT, help=argparse.SUPPRESS)
     from arvaken_stop_test import gate  # noqa: PLC0415
     gated = sub.add_parser("gate", help=gate.GATE_HELP)
     gated.add_argument("--key", required=True, metavar="ARN", help="your runner's KMS key ARN, which signs the question")
@@ -1572,6 +1605,8 @@ def _main(argv: list[str] | None = None) -> int:
         return due.run(args)
     if args.command == "gate":
         return gate.run(args)
+    if args.command == "pulse":
+        return pulse.run(args)
     global _SEND, _SEND_PAGE
     _SEND = bool(getattr(args, "send", False)) and getattr(args, "action", "") == "run"
     if getattr(args, "live", "") and getattr(args, "action", "") == "run":      # --live: readings sent as taken
@@ -1579,7 +1614,9 @@ def _main(argv: list[str] | None = None) -> int:
         if not live.ON.begin():
             live.ON = None
     _SEND_PAGE = getattr(args, "send_page", SEND_PAGE)
-    if getattr(args, "quick", False):
+    if getattr(args, "pulse", False):
+        _pulse(args, p)
+    elif getattr(args, "quick", False):
         _quick(args, p)
 
     if args.command == "verify":

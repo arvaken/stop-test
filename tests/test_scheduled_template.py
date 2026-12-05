@@ -89,3 +89,24 @@ def test_every_parameter_is_explained_and_the_kit_named_carries_due():
     assert all(p["Description"] for p in T["Parameters"].values())
     major, minor, _ = (int(x) for x in T["Parameters"]["KitVersion"]["Default"].split("."))
     assert (major, minor) >= (0, 7)                                    # the first release with `stop-test due`
+
+
+# ---- the pulse's template (the always-on stop dial, 5 December 2026) --------------------------------------------------
+P = json.loads((ROOT / "templates" / "aws-pulse.json").read_text(encoding="utf-8"))
+
+
+def test_the_pulses_template_is_the_scripts_output_and_differs_only_where_a_pulse_does():
+    assert (ROOT / "templates" / "aws-pulse.json").read_text(encoding="utf-8") == st.text(True)
+    same = ("Results", "KitsPolicy", "StartsTheRepeat")
+    assert all(P["Resources"][k] == R[k] for k in same)
+    assert P["Resources"]["RunsTheKit"]["Properties"]["Policies"] == R["RunsTheKit"]["Properties"]["Policies"]
+    assert P["Resources"]["Daily"]["Properties"]["ScheduleExpression"] == "rate(1 hour)"
+    assert P["Parameters"]["RunOptions"]["Default"] == "--pulse"
+    assert P["Resources"]["Repeat"]["Properties"]["Name"] == "arvaken-stop-test-pulse"
+
+
+def test_a_pulse_is_sent_only_after_a_run_that_was_due_and_never_its_details():
+    build = P["Resources"]["Repeat"]["Properties"]["Source"]["BuildSpec"].split("  build:")[1].split("  post_build:")[0]
+    assert build.index("stop-test due") < build.index("stop-test aws run") < build.index("stop-test pulse")
+    assert "*-details.json) ;;" in build
+    assert "stop-test pulse" not in BUILD                          # the repeat's own template sends nothing

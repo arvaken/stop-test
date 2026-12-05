@@ -22,7 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "permissions" / "aws-policy.json"
 OUT = ROOT / "templates" / "aws-scheduled-repeat.json"
+PULSE_OUT = ROOT / "templates" / "aws-pulse.json"   # the always-on stop dial: hourly, a pulse, and it sends its result
 KIT_VERSION = "0.7.0"                  # the first release with `stop-test due`; the customer may name a later one
+PULSE_KIT_VERSION = "0.12.3"           # the first release with `--pulse` and `stop-test pulse`
 
 # CUSTOMER TEXT: approved by the founder as written at 17:36:12 UTC on 25 November 2026 (A-TEMPLATE-WORDING.md).
 DESCRIPTION = ("Arvaken stop test, repeated: once a day, asks Arvaken whether a run is due for one of your agents, and "
@@ -37,7 +39,18 @@ PARAMS = {
 }
 
 
-def buildspec() -> str:
+# CUSTOMER TEXT: approved as written by the founder ("Approve, add stop fingerprint", 21:31:23 UTC on 5 December
+# 2026; BUILD-C-WORDS.md, section 5)
+PULSE_DESCRIPTION = ("Arvaken stop test, as a pulse: once an hour, asks Arvaken whether a run is due for one of your "
+                     "agents, runs the stop test kit in your account only when it is, and sends Arvaken the result, "
+                     "which names nothing of your account. Everything here is yours to change or delete.")
+PULSE_PARAMS = {
+    "RunnerKeyArn": "Your Arvaken runner's KMS key ARN. The hourly question and each result sent are signed with it.",
+    "RunOptions": "More options for stop-test aws run, as you would type them. Leave it as it is for a pulse.",
+}
+
+
+def buildspec(pulse: bool = False) -> str:
     """The project's commands: install the release as the README says, ask, and run only when due. Exit 3 from
     `stop-test due` (nothing due) ends the build as a success; exit 1 (no answer) as a failure, so it shows."""
     v = "${KIT_VERSION}"
@@ -62,6 +75,9 @@ def buildspec() -> str:
         "        if [ \"$asked\" = 3 ]; then exit 0; fi",
         "        if [ \"$asked\" != 0 ]; then exit \"$asked\"; fi",
         "        /tmp/kit/bin/stop-test aws run --region \"$AWS_REGION\" --stop \"$STOP_POLICY_ARN\" $RUN_OPTIONS",
+        *(["        for f in stop-test-r*.json; do case \"$f\" in *-details.json) ;; *) /tmp/kit/bin/stop-test pulse "
+           "--key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" --agent \"$AGENT_ID\" \"$f\" ;; esac; done"]
+          if pulse else []),
         "  post_build:",
         "    commands:",
         "      - for f in stop-test-*.json stop-test-*.html; do [ -e \"$f\" ] && aws s3 cp \"$f\" "
@@ -70,17 +86,18 @@ def buildspec() -> str:
     return "\n".join(lines) + "\n"
 
 
-def template() -> dict:
+def template(pulse: bool = False) -> dict:
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
-    params = {name: {"Type": "String", "Description": text} for name, text in PARAMS.items()}
-    params["RunOptions"]["Default"] = "--quick"
-    params["KitVersion"]["Default"] = KIT_VERSION
+    params = {name: {"Type": "String", "Description": (PULSE_PARAMS.get(name, text) if pulse else text)}
+              for name, text in PARAMS.items()}
+    params["RunOptions"]["Default"] = "--pulse" if pulse else "--quick"
+    params["KitVersion"]["Default"] = PULSE_KIT_VERSION if pulse else KIT_VERSION
     params["KitVersion"]["AllowedPattern"] = r"[0-9]+\.[0-9]+\.[0-9]+"
     params["RunnerKeyArn"]["AllowedPattern"] = r"arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}"
-    project = "arvaken-stop-test-repeat"
+    project = "arvaken-stop-test-pulse" if pulse else "arvaken-stop-test-repeat"
     return {
         "AWSTemplateFormatVersion": "2010-09-09",
-        "Description": DESCRIPTION,
+        "Description": PULSE_DESCRIPTION if pulse else DESCRIPTION,
         "Parameters": params,
         "Resources": {
             "Results": {"Type": "AWS::S3::Bucket", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain",
@@ -110,8 +127,8 @@ def template() -> dict:
                         {"Sid": "KeepsItsResults", "Effect": "Allow", "Action": "s3:PutObject",
                          "Resource": {"Fn::Sub": "${Results.Arn}/*"}}]}}]}},
             "Repeat": {"Type": "AWS::CodeBuild::Project", "Properties": {
-                "Name": project, "ServiceRole": {"Fn::GetAtt": ["RunsTheKit", "Arn"]}, "TimeoutInMinutes": 120,
-                "Source": {"Type": "NO_SOURCE", "BuildSpec": buildspec()},
+                "Name": project, "ServiceRole": {"Fn::GetAtt": ["RunsTheKit", "Arn"]}, "TimeoutInMinutes": 30 if pulse else 120,
+                "Source": {"Type": "NO_SOURCE", "BuildSpec": buildspec(pulse)},
                 "Artifacts": {"Type": "NO_ARTIFACTS"},
                 "Environment": {"Type": "LINUX_CONTAINER", "ComputeType": "BUILD_GENERAL1_SMALL",
                                 "Image": "aws/codebuild/amazonlinux-x86_64-standard:5.0",
@@ -133,7 +150,8 @@ def template() -> dict:
                         {"Effect": "Allow", "Action": "codebuild:StartBuild",
                          "Resource": {"Fn::GetAtt": ["Repeat", "Arn"]}}]}}]}},
             "Daily": {"Type": "AWS::Scheduler::Schedule", "Properties": {
-                "ScheduleExpression": "rate(1 day)", "FlexibleTimeWindow": {"Mode": "FLEXIBLE", "MaximumWindowInMinutes": 60},
+                "ScheduleExpression": "rate(1 hour)" if pulse else "rate(1 day)",
+                "FlexibleTimeWindow": {"Mode": "FLEXIBLE", "MaximumWindowInMinutes": 15 if pulse else 60},
                 "Target": {"Arn": {"Fn::GetAtt": ["Repeat", "Arn"]},
                            "RoleArn": {"Fn::GetAtt": ["StartsTheRepeat", "Arn"]}}}},
         },
@@ -141,18 +159,21 @@ def template() -> dict:
     }
 
 
-def text() -> str:
-    return json.dumps(template(), indent=1) + "\n"
+def text(pulse: bool = False) -> str:
+    return json.dumps(template(pulse), indent=1) + "\n"
 
 
 def main(argv: list[str]) -> int:
+    both = ((OUT, False), (PULSE_OUT, True))
     if argv[1:] == ["--check"]:
-        if not OUT.exists() or OUT.read_text(encoding="utf-8") != text():
-            print(f"{OUT.relative_to(ROOT)} differs from what this script makes: run it without --check")
-            return 1
+        for out, pulse in both:
+            if not out.exists() or out.read_text(encoding="utf-8") != text(pulse):
+                print(f"{out.relative_to(ROOT)} differs from what this script makes: run it without --check")
+                return 1
         return 0
-    OUT.write_text(text(), encoding="utf-8")
-    print(f"wrote {OUT.relative_to(ROOT)}")
+    for out, pulse in both:
+        out.write_text(text(pulse), encoding="utf-8")
+        print(f"wrote {out.relative_to(ROOT)}")
     return 0
 
 
