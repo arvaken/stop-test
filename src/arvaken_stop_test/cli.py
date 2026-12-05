@@ -1577,6 +1577,14 @@ def _main(argv: list[str] | None = None) -> int:
     asked.add_argument("--engagement", required=True, metavar="ID", help="your engagement's id, as your runner has it")
     asked.add_argument("--agent", required=True, metavar="ID", help="the agent's id, from its page in the Arvaken app")
     asked.add_argument("--endpoint", default=due.DUE_ENDPOINT, help=argparse.SUPPRESS)
+    from arvaken_stop_test import pulse  # noqa: PLC0415
+    pulsed = sub.add_parser("pulse", help=pulse.PULSE_HELP)
+    pulsed.add_argument("file", type=Path, help="the result file of a scheduled run")
+    pulsed.add_argument("--key", required=True, metavar="ARN", help="your runner's KMS key ARN, which signs it")
+    pulsed.add_argument("--engagement", required=True, metavar="ID", help="your engagement's id, as your runner has it")
+    pulsed.add_argument("--agent", required=True, metavar="ID", help="the agent's id, from its page in the Arvaken app")
+    pulsed.add_argument("--show", action="store_true", help=pulse.SHOW_HELP)
+    pulsed.add_argument("--endpoint", default=due.DUE_ENDPOINT, help=argparse.SUPPRESS)
     from arvaken_stop_test import gate  # noqa: PLC0415
     gated = sub.add_parser("gate", help=gate.GATE_HELP)
     gated.add_argument("--key", required=True, metavar="ARN", help="your runner's KMS key ARN, which signs the question")
@@ -1596,6 +1604,8 @@ def _main(argv: list[str] | None = None) -> int:
         return due.run(args)
     if args.command == "gate":
         return gate.run(args)
+    if args.command == "pulse":
+        return pulse.run(args)
     global _SEND, _SEND_PAGE
     _SEND = bool(getattr(args, "send", False)) and getattr(args, "action", "") == "run"
     if getattr(args, "live", "") and getattr(args, "action", "") == "run":      # --live: readings sent as taken
