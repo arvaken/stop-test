@@ -111,21 +111,21 @@ SHA-256: the kit's own package and each package it needs. pip then installs exac
 2. Download the release's requirements file and its signature (in Windows PowerShell, type `curl.exe`):
 
    ```
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.2/requirements-0.12.2.txt
-   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.2/requirements-0.12.2.txt.sigstore.json
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.3/requirements-0.12.3.txt
+   curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.3/requirements-0.12.3.txt.sigstore.json
    ```
 
 3. Check that this repository's release workflow signed it, for that version. The signature is also recorded in the
    public Rekor log:
 
    ```
-   stop-test/bin/python -m sigstore verify github requirements-0.12.2.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.12.2
+   stop-test/bin/python -m sigstore verify github requirements-0.12.3.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.12.3
    ```
 
 4. Install exactly what it names. pip refuses any file whose SHA-256 differs:
 
    ```
-   stop-test/bin/python -m pip install --require-hashes -r requirements-0.12.2.txt
+   stop-test/bin/python -m pip install --require-hashes -r requirements-0.12.3.txt
    ```
 
 The kit is then `stop-test/bin/stop-test`. Each release also lists its files' SHA-256 in `SHA256SUMS`, signed the same
@@ -643,10 +643,10 @@ boto3, which Lambda's Python runtime has. Check its signature as you check the k
 code:
 
 ```
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.2/probe-requirements-0.12.2.txt
-curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.2/probe-requirements-0.12.2.txt.sigstore.json
-stop-test/bin/python -m sigstore verify github probe-requirements-0.12.2.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.12.2
-stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.12.2.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.3/probe-requirements-0.12.3.txt
+curl -LO https://github.com/arvaken/stop-test/releases/download/v0.12.3/probe-requirements-0.12.3.txt.sigstore.json
+stop-test/bin/python -m sigstore verify github probe-requirements-0.12.3.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v0.12.3
+stop-test/bin/python -m pip install --require-hashes --no-deps --target <your copy's code> -r probe-requirements-0.12.3.txt
 ```
 
 Then, in your handler, before your agent's own work, hand the kit's calls to the probe:
@@ -762,7 +762,7 @@ in. The probe tries the same four paths as the kit's Google test agent, from ins
 Python 3.9 or later and nothing else. Check its signature as on AWS, then install it in your copy's image:
 
 ```
-pip install --require-hashes --no-deps -r probe-requirements-0.12.2.txt
+pip install --require-hashes --no-deps -r probe-requirements-0.12.3.txt
 ```
 
 The kit calls your copy at its address, signed in as you, with a POST to `/` whose JSON body is the kit's call. In your
@@ -992,6 +992,39 @@ the stack's own. Nothing is sent to Arvaken: you send a result as you would any 
 The project's role holds [`permissions/aws-policy.json`](permissions/aws-policy.json) and three things more: signing
 with your runner's key, writing its own logs, and writing to its own bucket. The schedule may start that one project
 and nothing else. Delete the stack to stop it; its bucket and your results stay.
+
+## Keep testing a stop (a pulse)
+
+A repeat tells you a stop worked last month. A pulse tells you it still works today. In the app, on the agent's page,
+an admin chooses every 6 hours, every 12 hours or every day under "Keep testing this stop", and accepts the kit's terms for
+the results the task sends. Then deploy [`templates/aws-pulse.json`](templates/aws-pulse.json) with CloudFormation, in
+the account and region where your agent's stop is, giving it your runner's KMS key ARN, your engagement's id, the
+agent's id and your stop.
+
+Once an hour the stack's CodeBuild project asks Arvaken whether a run is due, as a repeat does. When one is, it runs:
+
+```
+stop-test aws run --pulse --stop-policy-arn <your stop> ...
+stop-test pulse <the result file> --key <your runner's key ARN> --engagement <engagement id> --agent <agent id>
+```
+
+A pulse is one repeat, with each path timed for 3 minutes after the stop. It shows whether your stop still works
+today. A pass the test agent took before the stop may keep working past 3 minutes, and only a full run (15 minutes or
+more, up to 5 repeats) times that. The kit makes its test agent for the run and removes it after, as in every run.
+
+`stop-test pulse` sends Arvaken a short form of the result that names nothing of your account: no account number,
+role, policy or resource. It holds the agent's id as the app shows it, the kit's version, the cloud and region, the
+kind of stop, when the run began, fired and ended, its window, whether anything the kit made was left, each path's
+outcome and seconds, and a SHA-256 fingerprint of the agent's id and your stop's identifier, which the app compares
+with the stop you declared. It is signed with your runner's key. To see exactly what would be sent, and send nothing:
+
+```
+stop-test pulse <the result file> --key <key ARN> --engagement <engagement id> --agent <agent id> --show
+```
+
+The app shows the newest pulse on the agent's dial, and tells the people you named for alerts when a stop that worked
+stops working, takes longer than your target, or works again. The full result stays in the stack's own bucket. Choose
+Off in the app, or delete the stack, to stop it.
 
 ## Gate a launch
 
