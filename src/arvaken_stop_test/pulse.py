@@ -1,4 +1,4 @@
-"""`stop-test pulse`: a scheduled task sends its own result to Arvaken (the always-on stop dial; Arvaken's 0238).
+"""`stop-test pulse`: a scheduled task sends its own result to Arvaken (the always-on stop dial; Arvaken's 0237).
 
     stop-test pulse --key <your runner's KMS key ARN> --engagement <id> --agent <id> stop-test-<run>.json
 
