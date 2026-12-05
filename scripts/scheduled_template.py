@@ -39,7 +39,8 @@ PARAMS = {
 }
 
 
-# CUSTOMER TEXT: awaiting the founder's approval (the pulse's template ships only once approved)
+# CUSTOMER TEXT: approved as written by the founder ("Approve, add stop fingerprint", 21:31:23 UTC on 5 December
+# 2026; BUILD-C-WORDS.md, section 5)
 PULSE_DESCRIPTION = ("Arvaken stop test, as a pulse: once an hour, asks Arvaken whether a run is due for one of your "
                      "agents, runs the stop test kit in your account only when it is, and sends Arvaken the result, "
                      "which names nothing of your account. Everything here is yours to change or delete.")

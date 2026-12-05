@@ -275,7 +275,8 @@ QUICK_ALONE = "--quick sets the window and the repeats itself: leave out --windo
 # BUILD-C-DESIGN.md, 3): one repeat with a 3-minute window, for a scheduled task that runs several times a day. A stop
 # on a role lands within 95 seconds on a connection the agent keeps open, so 3 minutes sees it.
 PULSE_WINDOW = 3 * 60.0
-# CUSTOMER TEXT: awaiting the founder's approval (it ships only once approved)
+# CUSTOMER TEXT: approved as written by the founder ("Approve, add stop fingerprint", 21:31:23 UTC on 5 December
+# 2026; BUILD-C-WORDS.md, section 4)
 PULSE_HELP = "a pulse for a scheduled task: one repeat, timed for 3 minutes after the stop"
 PULSE_LINE = ("This is a pulse: each path is timed for 3 minutes after the stop, once. It shows whether your stop "
               "still works today. A pass the test agent took before the stop may keep working past 3 minutes, and "

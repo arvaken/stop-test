@@ -25,7 +25,8 @@ PULSE_PATH = "/v1/pulse"
 FORMAT = "stop-test-pulse/1"
 SENT, NOT_SENT = 0, 1
 
-# CUSTOMER TEXT: awaiting the founder's approval (it ships only once approved)
+# CUSTOMER TEXT: approved as written by the founder ("Approve, add stop fingerprint", 21:31:23 UTC on 5 December
+# 2026; BUILD-C-WORDS.md, section 4)
 PULSE_HELP = "send a scheduled run's result to Arvaken by itself, naming nothing of your account"
 SHOW_HELP = "print what would be sent, and send nothing"
 SAID_SENT = "Arvaken has this run. It shows on the agent's dial in the app."
