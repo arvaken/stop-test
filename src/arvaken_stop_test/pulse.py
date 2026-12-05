@@ -45,13 +45,13 @@ def _seconds(moment: str | None, fired: datetime | None) -> float | None:
     return None if at is None or fired is None else max(0.0, round((at - fired).total_seconds(), 3))
 
 
-def fingerprint(engagement: str, agent: str, stop_ref: str) -> str:
-    """The SHA-256 of the engagement's id, the agent's id and the fired stop's identifier, a line each. The Arvaken app,
-    which holds the stop you declared, compares it with that one's; the identifier cannot be read from it."""
-    return hashlib.sha256(f"{uuid.UUID(engagement)}\n{uuid.UUID(agent)}\n{stop_ref}".encode()).hexdigest()
+def fingerprint(agent: str, stop_ref: str) -> str:
+    """The SHA-256 of the agent's id and the fired stop's identifier, a line each. The Arvaken app, which holds the stop
+    you declared, compares it with that one's; the identifier cannot be read from it."""
+    return hashlib.sha256(f"{uuid.UUID(agent)}\n{stop_ref}".encode()).hexdigest()
 
 
-def reduce(doc: dict[str, Any], *, engagement: str, agent: str) -> dict[str, Any]:
+def reduce(doc: dict[str, Any], *, agent: str) -> dict[str, Any]:
     """The pulse of a checked result: what it measured, a fingerprint of the stop it fired, and nothing that names
     anything."""
     if len(doc["repeats"]) != 1:
@@ -67,7 +67,7 @@ def reduce(doc: dict[str, Any], *, engagement: str, agent: str) -> dict[str, Any
             "stop_kind": doc["stop"]["kind"], "began_at": run["began_at"], "fired_at": fired,
             "ended_at": run["ended_at"], "window_seconds": int(run["window_seconds"]),
             "left_behind": bool(run["left_anything"]),
-            "stop_fingerprint": fingerprint(engagement, agent, str(doc["stop"].get("ref") or "")), "paths": paths}
+            "stop_fingerprint": fingerprint(agent, str(doc["stop"].get("ref") or "")), "paths": paths}
 
 
 def envelope(*, key_arn: str, engagement: str, agent: str, pulse: dict[str, Any], at: datetime) -> bytes:
@@ -103,7 +103,7 @@ def send(*, key_arn: str, engagement: str, agent: str, pulse: dict[str, Any], en
 def run(args, **over) -> int:
     try:
         doc = result.check(json.loads(Path(args.file).read_text(encoding="utf-8")))
-        pulse = reduce(doc, engagement=args.engagement, agent=args.agent)
+        pulse = reduce(doc, agent=args.agent)
     except (result.NotAResult, ValueError, OSError, KeyError) as e:
         print(SAID_NOT_SENT.format(why=str(e) or type(e).__name__))
         return NOT_SENT
