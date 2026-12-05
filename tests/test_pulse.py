@@ -15,7 +15,7 @@ NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 
 
 def the_pulse() -> dict:
-    return pulse.reduce(json.loads(RESULT.read_text(encoding="utf-8")))
+    return pulse.reduce(json.loads(RESULT.read_text(encoding="utf-8")), engagement=ENGAGEMENT, agent=AGENT)
 
 
 def test_a_pulse_holds_the_runs_times_and_each_paths_outcome_and_seconds():
@@ -34,7 +34,11 @@ def test_a_pulse_names_nothing_of_the_account():
     for named in ("111122223333", "arn:", "agent-stop", "r0123abcd", "signature", "public_key"):
         assert named not in text
     assert set(the_pulse()) == {"format", "kit_version", "cloud", "region", "stop_kind", "began_at", "fired_at",
-                                "ended_at", "window_seconds", "left_behind", "paths"}
+                                "ended_at", "window_seconds", "left_behind", "paths",
+                                "stop_fingerprint"}
+    import hashlib
+    assert the_pulse()["stop_fingerprint"] == hashlib.sha256(
+        f"{ENGAGEMENT}\n{AGENT}\narn:aws:iam::111122223333:policy/agent-stop".encode()).hexdigest()
 
 
 def test_it_is_signed_with_the_runners_key_and_sent_as_the_due_question_is():
@@ -72,7 +76,7 @@ def test_a_result_of_more_than_one_repeat_is_not_a_pulse():
     doc = json.loads(RESULT.read_text(encoding="utf-8"))
     doc["repeats"] = doc["repeats"] * 2
     try:
-        pulse.reduce(doc)
+        pulse.reduce(doc, engagement=ENGAGEMENT, agent=AGENT)
     except ValueError as e:
         assert "one repeat" in str(e)
     else:
