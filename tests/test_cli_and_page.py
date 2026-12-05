@@ -569,6 +569,23 @@ def test_agentcore_run_passes_the_model_to_the_run(capsys, monkeypatch, tmp_path
     assert seen["model"] == ""
 
 
+# ---- a pulse (cli._pulse; the always-on stop dial, 5 December 2026) -----------------------------------------------------
+def test_a_pulse_times_each_path_for_three_minutes_once_and_says_what_it_leaves_out(capsys):
+    assert cli.main(["aws", "plan", "--own-trigger", "--pulse", "--region", "eu-central-1", "--run", "r0123abcd"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(cli.PULSE_LINE) and "for 180 seconds after" in out
+
+
+def test_a_pulse_takes_no_window_repeats_or_quick_of_its_own_and_no_gateway(capsys):
+    for extra in (["--window", "20m"], ["--repeats", "3"], ["--quick"]):
+        with pytest.raises(SystemExit):
+            cli.main(["aws", "plan", "--inline-deny", "--pulse", "--region", "eu-central-1", *extra])
+        assert cli.PULSE_ALONE in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.main(["aws", "plan", "--pulse", "--via", "http://proxy.example:3128", "--region", "eu-central-1"])
+    assert "15 minutes" in capsys.readouterr().err
+
+
 # ---- a quick run (cli._quick; plan stage 3, 24 November 2026) -----------------------------------------------------------
 def test_a_quick_plan_times_each_path_for_five_minutes_once_and_says_what_it_leaves_out(capsys):
     assert cli.main(["aws", "plan", "--own-trigger", "--quick", "--region", "eu-central-1", "--run", "r0123abcd"]) == 0

@@ -271,6 +271,29 @@ QUICK_LINE = ("This is a quick run: each path is timed for 5 minutes after the s
 QUICK_ALONE = "--quick sets the window and the repeats itself: leave out --window and --repeats"
 
 
+# A pulse (the always-on stop dial; the founder's "Approve as written" at 21:15:29 UTC on 5 December 2026,
+# BUILD-C-DESIGN.md, 3): one repeat with a 3-minute window, for a scheduled task that runs several times a day. A stop
+# on a role lands within 95 seconds on a connection the agent keeps open, so 3 minutes sees it.
+PULSE_WINDOW = 3 * 60.0
+# CUSTOMER TEXT: awaiting the founder's approval (it ships only once approved)
+PULSE_HELP = "a pulse for a scheduled task: one repeat, timed for 3 minutes after the stop"
+PULSE_LINE = ("This is a pulse: each path is timed for 3 minutes after the stop, once. It shows whether your stop "
+              "still works today. A pass the test agent took before the stop may keep working past 3 minutes, and "
+              "only a full run (15 minutes or more, up to 5 repeats) times that.")
+PULSE_ALONE = "--pulse sets the window and the repeats itself: leave out --window, --repeats and --quick"
+
+
+def _pulse(args, p) -> None:
+    """--pulse: a 3-minute window, once. Refused beside --quick, a window or repeats given by hand, or a gateway."""
+    if getattr(args, "via", ""):
+        p.error(VIA_WINDOW)
+    if getattr(args, "quick", False) or args.repeats != 1 or args.window not in WINDOWS.values():
+        p.error(PULSE_ALONE)
+    args.window = PULSE_WINDOW
+    if args.action in ("plan", "run"):
+        print(PULSE_LINE)
+
+
 def _quick(args, p) -> None:
     """--quick: a 5-minute window, once. Refused beside a window or repeats given by hand, or through a gateway, whose
     window is at least 15 minutes (timing.GATEWAY_WINDOW)."""
@@ -1384,6 +1407,7 @@ def _main(argv: list[str] | None = None) -> int:
         a.add_argument("--window", type=_duration, default=WINDOWS["aws"], help=_window_help("aws"))
         a.add_argument("--repeats", type=int, default=1, help="1 to 5")
         a.add_argument("--quick", action="store_true", help=QUICK_HELP)
+        a.add_argument("--pulse", action="store_true", help=PULSE_HELP)
         a.add_argument("--send", action="store_true", help=SEND_HELP)
         a.add_argument("--live", default="", metavar="CODE", help=live.LIVE_HELP)
         a.add_argument("--live-endpoint", default=live.ENDPOINT, help=argparse.SUPPRESS)
@@ -1579,7 +1603,9 @@ def _main(argv: list[str] | None = None) -> int:
         if not live.ON.begin():
             live.ON = None
     _SEND_PAGE = getattr(args, "send_page", SEND_PAGE)
-    if getattr(args, "quick", False):
+    if getattr(args, "pulse", False):
+        _pulse(args, p)
+    elif getattr(args, "quick", False):
         _quick(args, p)
 
     if args.command == "verify":
