@@ -1004,7 +1004,7 @@ agent's id and your stop.
 Once an hour the stack's CodeBuild project asks Arvaken whether a run is due, as a repeat does. When one is, it runs:
 
 ```
-stop-test aws run --pulse --stop-policy-arn <your stop> ...
+stop-test aws run --pulse --stop <your stop> ...
 stop-test pulse <the result file> --key <your runner's key ARN> --engagement <engagement id> --agent <agent id>
 ```
 
