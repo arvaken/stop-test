@@ -24,7 +24,7 @@ POLICY = ROOT / "permissions" / "aws-policy.json"
 OUT = ROOT / "templates" / "aws-scheduled-repeat.json"
 PULSE_OUT = ROOT / "templates" / "aws-pulse.json"   # the always-on stop dial: hourly, a pulse, and it sends its result
 KIT_VERSION = "0.7.0"                  # the first release with `stop-test due`; the customer may name a later one
-PULSE_KIT_VERSION = "0.12.3"           # the first release with `--pulse` and `stop-test pulse`
+PULSE_KIT_VERSION = "0.12.4"           # a pulse that fires a stop no longer covering the test agent (0.12.3 refused it)
 
 # CUSTOMER TEXT: approved by the founder as written at 17:36:12 UTC on 25 November 2026 (A-TEMPLATE-WORDING.md).
 DESCRIPTION = ("Arvaken stop test, repeated: once a day, asks Arvaken whether a run is due for one of your agents, and "
