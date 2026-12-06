@@ -259,7 +259,9 @@ class FakeAWS:
 
     # lambda
     def stopped(self) -> bool:
-        return (any(self.clock.now() >= at + self.delay for at in self.attached.values())
+        own = {"s3:PutObject", "s3:GetObject"}
+        return (any(self.clock.now() >= at + self.delay and (arn != STOP or own <= set(self.stop_denies))
+                    for arn, at in self.attached.items())
                 or self.revoked_for("-agent", T0 - 3600)             # the agent's own session predates the run
                 or any(name.endswith("-agent") and self.clock.now() >= at + self.delay
                        for name, at in self.inline.items()))
@@ -863,6 +865,18 @@ def test_a_managed_policy_that_does_not_deny_the_agents_own_calls_is_refused_bef
     with pytest.raises(firing.Refused, match="doesn't deny what the test agent does"):
         a_run(half, clock2)
     assert half.stack is None
+
+
+def test_a_pulse_fires_a_stop_that_no_longer_denies_the_agents_own_calls_and_times_it_as_it_is():
+    """The founder, 6 December 2026 ("Run it anyway, dial goes red"): a pulse is how a customer learns a stop someone
+    changed no longer stops the agent, so a pulse fires such a stop and times it as it is. Its own calls are not
+    stopped, the result says so, and the dial reads it. Any other run still refuses it before anything is made."""
+    clock = Clock()
+    aws = FakeAWS(clock, stop_denies=("ec2:RunInstances",))
+    r, doc = a_run(aws, clock, pulse=True)
+    assert aws.attach_calls, "the stop was fired"
+    assert {rep["own_calls"]["outcome"] for rep in doc["repeats"]} == {"not stopped"}
+    assert not doc["run"]["left_anything"] and aws.stack["status"] == "DELETED"
 
 
 

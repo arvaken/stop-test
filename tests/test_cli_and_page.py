@@ -180,6 +180,10 @@ def test_plan_says_when_your_stop_does_not_deny_what_the_test_agent_does(capsys,
               "--run", "r0123abcd"])
     assert ("It will not run: Your stop doesn't deny what the test agent does, so this test can't tell you about your "
             "stop.") in capsys.readouterr().out
+    # a pulse runs it all the same, and times it as it is (the founder, 16:25:25 UTC on 6 December 2026)
+    cli.main(["aws", "plan", "--pulse", "--stop", "arn:aws:iam::111122223333:policy/agent-stop", "--region",
+              "eu-central-1", "--run", "r0123abcd"])
+    assert "It will not run" not in capsys.readouterr().out
 
 
 

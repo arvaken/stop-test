@@ -435,7 +435,7 @@ def _plan(args, run_name: str) -> str:
         outside = fire.why_not_aws(c.sts.get_caller_identity())       # asked before a stop's coverage is simulated
         if outside:
             reason = outside.rstrip(".")
-        elif not fire.covers(c.iam, stop, run_name):
+        elif not getattr(args, "pulse", False) and not fire.covers(c.iam, stop, run_name):
             reason = fire.NOT_COVERED.rstrip(".")
         else:
             reason = (fire.why_no_boundary(c.iam, c.sts, model=bool(args.model)) or "").rstrip(".") or None
@@ -1702,7 +1702,7 @@ def _main(argv: list[str] | None = None) -> int:
                              subnet=args.subnet, security_groups=tuple(args.security_group),
                              mark=(lambda: input(running.MARK_PROMPT)) if args.via or args.scp_mark else None,
                              model=args.model, scp=args.scp_mark, fight=args.fight,
-                             new_connection=args.new_connection)
+                             new_connection=args.new_connection, pulse=getattr(args, "pulse", False))
     except running.NotStarted as e:     # why was said as it happened; then what the teardown left, as `clean` says it
         print("Nothing the kit made is left." if not e.run.left_behind else
               "Left for you to delete:\n" + "\n".join(e.run.left_behind))
