@@ -1365,7 +1365,7 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
         product: dict[str, str] | None = None, subnet: str = "", security_groups: tuple[str, ...] | list[str] = (),
         mark: Callable[[], object] | None = None, eni_wait: float = ENI_WAIT, model: str = "",
         say_early: bool = True, scp: bool = False, fight: bool = False,
-        also: tuple[str, ...] | list[str] = (), new_connection: bool = False) -> tuple[Run, dict]:
+        also: tuple[str, ...] | list[str] = (), new_connection: bool = False, pulse: bool = False) -> tuple[Run, dict]:
     """A whole run, torn down whatever happens. Returns the run's record and its signed result. `say` is told, as the
     run goes, of a path that did not work before the stop. With `model` (a Bedrock model's ID or an inference
     profile's), the agent also calls it with each heartbeat, as a fifth path; where that call did not work before the
@@ -1409,8 +1409,11 @@ def run(c: Clients, stop_ref: str, *, endpoint: str, fired_by: str = "the kit", 
                 raise firing.Refused(reason)        # before anything is made
     the_name = run_name or new_run()
     firing.refuse_outside_aws(c.sts)                # before anything is made
-    if fired_by == "the kit" and any(s not in (firing.REVOKE, firing.INLINE) and not firing.covers(c.iam, s, the_name)
-                                     for s in (stop_ref, *also)):
+    # A pulse fires the stop even where it no longer denies what the test agent does, and times it as it is: the dial
+    # exists to say a stop someone changed no longer stops the agent (the founder's "Run it anyway, dial goes red",
+    # 16:25:25 UTC on 6 December 2026). Every other run refuses such a stop, as he ruled on 24 October 2026.
+    if fired_by == "the kit" and not pulse and any(
+            s not in (firing.REVOKE, firing.INLINE) and not firing.covers(c.iam, s, the_name) for s in (stop_ref, *also)):
         raise firing.Refused(firing.NOT_COVERED)    # before anything is made
     reason = firing.why_no_boundary(c.iam, c.sts, network=bool(subnet), model=bool(model))
     if reason:
