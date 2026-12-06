@@ -27,7 +27,7 @@
   "KitVersion": {
    "Type": "String",
    "Description": "The stop test kit's release to install, checked against its signature before anything is installed.",
-   "Default": "0.12.4",
+   "Default": "0.12.5",
    "AllowedPattern": "[0-9]+\\.[0-9]+\\.[0-9]+"
   }
  },
@@ -275,7 +275,7 @@
     "TimeoutInMinutes": 30,
     "Source": {
      "Type": "NO_SOURCE",
-     "BuildSpec": "version: 0.2\nphases:\n  install:\n    commands:\n      - python3 -m venv /tmp/kit && /tmp/kit/bin/python -m pip install --quiet sigstore\n      - curl -sSfLO https://github.com/arvaken/stop-test/releases/download/v${KIT_VERSION}/requirements-${KIT_VERSION}.txt\n      - curl -sSfLO https://github.com/arvaken/stop-test/releases/download/v${KIT_VERSION}/requirements-${KIT_VERSION}.txt.sigstore.json\n      - /tmp/kit/bin/python -m sigstore verify github requirements-${KIT_VERSION}.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v${KIT_VERSION}\n      - /tmp/kit/bin/python -m pip install --quiet --require-hashes -r requirements-${KIT_VERSION}.txt\n  build:\n    commands:\n      - |\n        set +e\n        /tmp/kit/bin/stop-test due --key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" --agent \"$AGENT_ID\"\n        asked=$?\n        set -e\n        if [ \"$asked\" = 3 ]; then exit 0; fi\n        if [ \"$asked\" != 0 ]; then exit \"$asked\"; fi\n        /tmp/kit/bin/stop-test aws run --region \"$AWS_REGION\" --stop \"$STOP_POLICY_ARN\" $RUN_OPTIONS\n        for f in stop-test-r*.json; do case \"$f\" in *-details.json) ;; *) /tmp/kit/bin/stop-test pulse --key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" --agent \"$AGENT_ID\" \"$f\" ;; esac; done\n  post_build:\n    commands:\n      - for f in stop-test-*.json stop-test-*.html; do [ -e \"$f\" ] && aws s3 cp \"$f\" \"s3://$RESULTS_BUCKET/$CODEBUILD_BUILD_NUMBER/$f\"; done; true\n"
+     "BuildSpec": "version: 0.2\nphases:\n  install:\n    commands:\n      - python3 -m venv /tmp/kit && /tmp/kit/bin/python -m pip install --quiet sigstore\n      - curl -sSfLO https://github.com/arvaken/stop-test/releases/download/v${KIT_VERSION}/requirements-${KIT_VERSION}.txt\n      - curl -sSfLO https://github.com/arvaken/stop-test/releases/download/v${KIT_VERSION}/requirements-${KIT_VERSION}.txt.sigstore.json\n      - /tmp/kit/bin/python -m sigstore verify github requirements-${KIT_VERSION}.txt --cert-identity https://github.com/arvaken/stop-test/.github/workflows/release.yml@refs/tags/v${KIT_VERSION}\n      - /tmp/kit/bin/python -m pip install --quiet --require-hashes -r requirements-${KIT_VERSION}.txt\n  build:\n    commands:\n      - |\n        set +e\n        /tmp/kit/bin/stop-test due --key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" --agent \"$AGENT_ID\"\n        asked=$?\n        set -e\n        if [ \"$asked\" = 3 ]; then exit 0; fi\n        if [ \"$asked\" != 0 ]; then exit \"$asked\"; fi\n        run=\"r$(od -An -N4 -tx1 /dev/urandom | tr -d ' \\n')\"\n        echo \"$run\" | /tmp/kit/bin/stop-test aws run --run \"$run\" --region \"$AWS_REGION\" --stop \"$STOP_POLICY_ARN\" $RUN_OPTIONS\n        /tmp/kit/bin/stop-test pulse --key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" --agent \"$AGENT_ID\" \"stop-test-$run.json\"\n  post_build:\n    commands:\n      - for f in stop-test-*.json stop-test-*.html; do [ -e \"$f\" ] && aws s3 cp \"$f\" \"s3://$RESULTS_BUCKET/$CODEBUILD_BUILD_NUMBER/$f\"; done; true\n"
     },
     "Artifacts": {
      "Type": "NO_ARTIFACTS"

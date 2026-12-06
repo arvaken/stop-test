@@ -24,7 +24,7 @@ POLICY = ROOT / "permissions" / "aws-policy.json"
 OUT = ROOT / "templates" / "aws-scheduled-repeat.json"
 PULSE_OUT = ROOT / "templates" / "aws-pulse.json"   # the always-on stop dial: hourly, a pulse, and it sends its result
 KIT_VERSION = "0.7.0"                  # the first release with `stop-test due`; the customer may name a later one
-PULSE_KIT_VERSION = "0.12.4"           # a pulse that fires a stop no longer covering the test agent (0.12.3 refused it)
+PULSE_KIT_VERSION = "0.12.5"           # its task types the run's name in, and its pulse reports a broken stop
 
 # CUSTOMER TEXT: approved by the founder as written at 17:36:12 UTC on 25 November 2026 (A-TEMPLATE-WORDING.md).
 DESCRIPTION = ("Arvaken stop test, repeated: once a day, asks Arvaken whether a run is due for one of your agents, and "
@@ -74,9 +74,13 @@ def buildspec(pulse: bool = False) -> str:
         "        set -e",
         "        if [ \"$asked\" = 3 ]; then exit 0; fi",
         "        if [ \"$asked\" != 0 ]; then exit \"$asked\"; fi",
-        "        /tmp/kit/bin/stop-test aws run --region \"$AWS_REGION\" --stop \"$STOP_POLICY_ARN\" $RUN_OPTIONS",
-        *(["        for f in stop-test-r*.json; do case \"$f\" in *-details.json) ;; *) /tmp/kit/bin/stop-test pulse "
-           "--key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" --agent \"$AGENT_ID\" \"$f\" ;; esac; done"]
+        # `aws run` asks for the run's name to be typed before it makes anything, and no one is there to type it: the
+        # task names the run itself and types the name in (a due run crashed on the question before 0.12.5)
+        "        run=\"r$(od -An -N4 -tx1 /dev/urandom | tr -d ' \\n')\"",
+        ("        echo \"$run\" | /tmp/kit/bin/stop-test aws run --run \"$run\" --region \"$AWS_REGION\" "
+         "--stop \"$STOP_POLICY_ARN\" $RUN_OPTIONS"),
+        *([("        /tmp/kit/bin/stop-test pulse --key \"$RUNNER_KEY_ARN\" --engagement \"$ENGAGEMENT_ID\" "
+            "--agent \"$AGENT_ID\" \"stop-test-$run.json\"")]
           if pulse else []),
         "  post_build:",
         "    commands:",
