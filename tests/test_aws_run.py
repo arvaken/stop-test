@@ -83,6 +83,7 @@ class FakeAWS:
         self.clock, self.delay, self.trail_delay, self.skew = clock, delay, trail_delay, skew
         self.left, self.role_tagged, self.endpoint_error = list(left), role_tagged, endpoint_error
         self.stack = None
+        self.deleted_stacks: set[str] = set()                  # stacks CloudFormation still answers for, as deleted
         self.attached: dict[str, float] = {}
         self.attach_calls: list[float] = []
         self.objects: set[str] = set()
@@ -152,6 +153,8 @@ class FakeAWS:
         return not self.stack or self.stack["status"] == "DELETED"
 
     def describe_stacks(self, StackName):
+        if self.gone() and StackName.startswith("arn:") and StackName in self.deleted_stacks:
+            return {"Stacks": [{"StackId": StackName, "StackStatus": "DELETE_COMPLETE"}]}
         if self.gone():
             raise ClientError("ValidationError", f"Stack with id {StackName} does not exist")
         n = names(self.stack["run"])
@@ -518,6 +521,22 @@ def test_anything_left_is_named_for_the_customer_to_delete_by_its_own_identifier
     r, doc = a_run(FakeAWS(clock, left=[bucket, other], bucket_stays=True), clock)
     assert doc["run"]["left_behind"] == sorted(["the bucket arvaken-stop-test-r0123abcd-bucket-abc", other])
     assert doc["run"]["left_anything"] is True
+
+
+def test_a_stack_the_tag_index_names_after_it_is_deleted_is_checked_by_its_own_identifier():
+    """The listing of tagged things named the run's own stack 26 seconds after CloudFormation had finished deleting it
+    (5 December 2026): CloudFormation is asked about that stack by its whole identifier, and a deleted one is not left
+    behind. One it does not call deleted stays named."""
+    clock = Clock()
+    stack = "arn:aws:cloudformation:eu-central-1:111122223333:stack/arvaken-stop-test-r0123abcd/5b3ee010-f0ff-11f1"
+    aws = FakeAWS(clock, left=[stack])
+    aws.deleted_stacks.add(stack)
+    r, doc = a_run(aws, clock)
+    assert doc["run"]["left_behind"] == [] and not doc["run"]["left_anything"]
+    assert f"the stack {stack}, which the tag index names" in r.checked_gone
+    clock = Clock()
+    r, doc = a_run(FakeAWS(clock, left=[stack]), clock)
+    assert doc["run"]["left_behind"] == [stack]
 
 
 def test_the_teardown_checks_each_thing_gone_by_its_identifier_and_removes_a_log_group():

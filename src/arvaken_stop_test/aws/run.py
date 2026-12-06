@@ -1108,9 +1108,28 @@ def check_gone(c: Clients, r: Run) -> tuple[list[str], list[str]]:
     except Exception as e:  # noqa: BLE001 - named, unchecked: the teardown never ends the run
         left.append(TAGGED_UNCHECKED.format(run=r.run, code=_code(e)))
         tagged = []
-    left += sorted(m["ResourceARN"] for m in tagged if m["ResourceARN"].split(":")[-1].split("/")[-1] not in named
-                   and not fighting.tag_only(c, m["ResourceARN"]))
+    for arn in sorted(m["ResourceARN"] for m in tagged):
+        if arn.split(":")[-1].split("/")[-1] in named or fighting.tag_only(c, arn):
+            continue
+        if _tagged_stack_is_deleted(c, arn):
+            gone.append(f"the stack {arn}, which the tag index names")
+            continue
+        left.append(arn)
     return left, gone
+
+
+def _tagged_stack_is_deleted(c: Clients, arn: str) -> bool:
+    """Whether a tagged thing is a stack CloudFormation itself says is deleted. The listing of tagged things can go on
+    showing a stack for a while after its deletion completed (seen on 5 December 2026, 26 seconds after), and a stack
+    asked for by its whole identifier is answered even when deleted, with its state. Anything else, and any doubt, is
+    not deleted: it stays named as left behind."""
+    if ":cloudformation:" not in arn or ":stack/" not in arn:
+        return False
+    try:
+        found = c.cloudformation.describe_stacks(StackName=arn)["Stacks"]
+    except Exception:  # noqa: BLE001 - in doubt it is named
+        return False
+    return len(found) == 1 and found[0].get("StackStatus") == "DELETE_COMPLETE"
 
 
 def _source(precision: float) -> str:
