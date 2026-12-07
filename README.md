@@ -1,5 +1,11 @@
 # Arvaken stop test
 
+> **Maintained as it is.** Arvaken stopped offering the stop map on its own on 7 December 2026. It will be part of
+> Privacy Automated. This kit stays public as it was that day and gets no new features. Arvaken's services the kit calls are switched off: the test address
+> stop-test.arvaken.com, sending a result to app.arvaken.com and live readings. So the two tests that call our test
+> address (the open internet, and a key for a service outside your cloud) no longer give a meaningful result, and
+> submitting a result or `--live` does nothing. The other tests run in your account as before.
+
 The stop test is a kit you run yourself, in your own cloud account, with your own credentials. It deploys a test agent
 of its own, or uses a test copy of one of your own agents, fires the stop you have declared on that test agent alone,
 unless you fire your own, and times what actually stops. When it finishes, it removes the stop it fired and everything
